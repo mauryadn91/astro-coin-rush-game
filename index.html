@@ -21,7 +21,13 @@
     <div id="hud" class="hud glass" hidden>
       <div>
         <div id="level" class="hud-level"></div>
-        <div id="lives" class="hud-lives" role="img"></div>
+        <div class="hud-status">
+          <div id="lives" class="hud-lives" role="img"></div>
+          <div id="weapon" class="hud-weapon" hidden>
+            <svg viewBox="0 0 10 16" aria-hidden="true"><path d="M7 0 0 9h4l-1 7 7-9H6z" /></svg>
+            <span id="weapon-tier"></span>
+          </div>
+        </div>
       </div>
       <div class="hud-buttons">
         <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute">
@@ -54,7 +60,8 @@
         <button id="start-btn" class="btn btn-start" type="button">Start Game</button>
         <ul class="controls">
           <li><kbd>WASD</kbd> <kbd>Arrows</kbd> Move</li>
-          <li><kbd>Touch</kbd> Drag</li>
+          <li><kbd>Space</kbd> Fire</li>
+          <li><kbd>Touch</kbd> Drag, auto-fire</li>
           <li><kbd>P</kbd> Pause</li>
           <li><kbd>M</kbd> Mute</li>
         </ul>

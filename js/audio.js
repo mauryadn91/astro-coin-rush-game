@@ -74,6 +74,14 @@
     powerUp() {
       melody([392, 523, 659, 784, 1047], 0.05, { type: "triangle", length: 0.14, volume: 0.7 });
     },
+    shoot() {
+      // Plays about six times a second, so it stays short and very quiet.
+      tone(880, { to: 330, type: "triangle", length: 0.07, volume: 0.14 });
+    },
+    rockBreak() {
+      noise({ from: 1400, to: 120, length: 0.28, volume: 0.6 });
+      tone(150, { to: 45, type: "sine", length: 0.2, volume: 0.6 });
+    },
     hit() {
       tone(260, { to: 50, type: "sawtooth", length: 0.35, volume: 1 });
       noise({ from: 3500, to: 300, length: 0.3, volume: 1 });
