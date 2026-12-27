@@ -19,8 +19,10 @@
     <canvas id="game" class="game" aria-label="Astro Coin Rush game area"></canvas>
 
     <div id="hud" class="hud glass" hidden>
-      <div id="level" class="hud-level"></div>
-      <div id="lives" class="hud-lives" role="img"></div>
+      <div>
+        <div id="level" class="hud-level"></div>
+        <div id="lives" class="hud-lives" role="img"></div>
+      </div>
       <div class="hud-buttons">
         <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -41,25 +43,32 @@
         <span><span class="hud-label">Score</span> <b id="score">0</b></span>
         <span><span class="hud-label">Time</span> <b id="time">0s</b></span>
       </div>
+      <div class="hud-progress"><div id="progress"></div></div>
     </div>
 
-    <section id="menu" class="overlay">
+    <section id="menu" class="overlay overlay-menu">
       <div class="panel glass">
         <h1 class="title">Astro <span>Coin Rush</span></h1>
+        <p class="tagline">5-Level Neon Space Arcade</p>
         <p class="best">High score <b class="high-score">0</b></p>
-        <button id="start-btn" class="btn" type="button">Start Game</button>
-        <dl class="controls">
-          <dt>Fly</dt><dd>Arrow keys or WASD</dd>
-          <dt>Touch</dt><dd>Drag anywhere</dd>
-          <dt>Pause</dt><dd>P or Esc</dd>
-          <dt>Mute</dt><dd>M</dd>
-        </dl>
+        <button id="start-btn" class="btn btn-start" type="button">Start Game</button>
+        <ul class="controls">
+          <li><kbd>WASD</kbd> <kbd>Arrows</kbd> Move</li>
+          <li><kbd>Touch</kbd> Drag</li>
+          <li><kbd>P</kbd> Pause</li>
+          <li><kbd>M</kbd> Mute</li>
+        </ul>
       </div>
+      <footer class="credit">Created by Deepak Maurya | IIT Patna AIML Capstone Project</footer>
     </section>
 
     <section id="pause" class="overlay" hidden>
       <div class="panel glass">
         <h2 class="subtitle">Paused</h2>
+        <dl class="stats">
+          <div><dt>Score</dt><dd class="run-score">0</dd></div>
+          <div><dt>High score</dt><dd class="high-score">0</dd></div>
+        </dl>
         <button id="resume-btn" class="btn" type="button">Resume</button>
         <button id="pause-restart-btn" class="btn btn-quiet" type="button">Restart Game</button>
         <button id="quit-btn" class="btn btn-quiet" type="button">Quit to Menu</button>
@@ -69,7 +78,10 @@
     <section id="levelcomplete" class="overlay" hidden>
       <div class="panel glass">
         <h2 class="subtitle">Level Complete!</h2>
-        <p class="final">Score <strong id="level-score">0</strong></p>
+        <dl class="stats">
+          <div><dt>Score</dt><dd class="run-score">0</dd></div>
+          <div><dt>High score</dt><dd class="high-score">0</dd></div>
+        </dl>
         <p id="level-life" class="bonus" hidden>+1 life</p>
         <div class="next">
           <p>Next: Level <span id="next-number"></span></p>
@@ -85,9 +97,11 @@
       <div class="panel glass">
         <h2 class="subtitle subtitle-gold">You Win!</h2>
         <p class="hint">The Mothership is destroyed.</p>
-        <p class="final">Final score <strong id="win-score">0</strong></p>
+        <dl class="stats">
+          <div><dt>Final score</dt><dd class="run-score">0</dd></div>
+          <div><dt>High score</dt><dd class="high-score">0</dd></div>
+        </dl>
         <p class="record" hidden>New high score!</p>
-        <p class="best">High score <b class="high-score">0</b></p>
         <button id="again-btn" class="btn" type="button">Play Again</button>
       </div>
     </section>
@@ -96,9 +110,11 @@
       <div class="panel glass">
         <h2 class="subtitle subtitle-danger">Game Over</h2>
         <p id="over-reason" class="hint"></p>
-        <p class="final">Final score <strong id="final-score">0</strong></p>
+        <dl class="stats">
+          <div><dt>Final score</dt><dd class="run-score">0</dd></div>
+          <div><dt>High score</dt><dd class="high-score">0</dd></div>
+        </dl>
         <p class="record" hidden>New high score!</p>
-        <p class="best">High score <b class="high-score">0</b></p>
         <button id="restart-btn" class="btn" type="button">Restart Game</button>
       </div>
     </section>

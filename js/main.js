@@ -30,6 +30,14 @@
     [State.WIN]: [State.PLAYING],
   };
 
+  // Seconds before a screen's button works, so a tap or key press meant for the
+  // game cannot skip it. The win screen itself only appears after 1.4 seconds.
+  const BUTTON_DELAY = {
+    [State.LEVEL_COMPLETE]: 0.4,
+    [State.GAME_OVER]: 0.4,
+    [State.WIN]: 1.5,
+  };
+
   class StateManager {
     constructor(initial, onChange) {
       this.current = initial;
@@ -157,6 +165,7 @@
         level: byId("level"),
         lives: byId("lives"),
         coins: byId("coins"),
+        progress: byId("progress"),
         score: byId("score"),
         time: byId("time"),
         pause: byId("pause-btn"),
@@ -193,11 +202,12 @@
       this.collected = 0;
       this.timeLeft = 0;
       this.lastTime = 0;
+      this.buttonsReadyAt = 0; // performance.now() time; see BUTTON_DELAY
 
       this.player = null;
       this.clearLevel();
 
-      this.showHighScore();
+      this.showScores();
       this.setMuted(storage.get("muted") === "true");
       this.bindUi(canvas);
     }
@@ -210,7 +220,9 @@
       const pause = () => this.state.go(State.PAUSED);
 
       for (const { button } of Object.values(this.screens)) {
-        button.addEventListener("click", play);
+        button.addEventListener("click", () => {
+          if (performance.now() >= this.buttonsReadyAt) play();
+        });
       }
       const togglePause = () => {
         if (this.state.is(State.PLAYING)) pause();
@@ -222,8 +234,14 @@
         storage.set("muted", AR.audio.muted);
       };
 
-      this.ui.pause.addEventListener("click", togglePause);
-      this.ui.mute.addEventListener("click", toggleMute);
+      for (const [button, action] of [[this.ui.pause, togglePause], [this.ui.mute, toggleMute]]) {
+        button.addEventListener("click", (event) => {
+          // Drop focus after a mouse click or tap (detail > 0), or the next
+          // press of Space would click the button again in the middle of play.
+          if (event.detail > 0) button.blur();
+          action();
+        });
+      }
       byId("quit-btn").addEventListener("click", () => this.state.go(State.MENU));
       byId("pause-restart-btn").addEventListener("click", () => {
         this.state.go(State.MENU); // ends this run properly, then starts another
@@ -255,6 +273,7 @@
       this.ui.pause.setAttribute("aria-label", paused ? "Resume" : "Pause");
       this.ui.pause.classList.toggle("on", paused);
       this.input.reset();
+      this.buttonsReadyAt = performance.now() + (BUTTON_DELAY[next] || 0) * 1000;
       if (next !== State.PLAYING) this.saveHighScore();
 
       if (next === State.PLAYING) {
@@ -322,9 +341,6 @@
     }
 
     completeLevel() {
-      setText(byId("level-score"), this.score);
-      setText(byId("win-score"), this.score);
-
       if (this.isLastLevel()) {
         if (this.boss) this.destroyBoss();
         AR.audio.play("bossExplosion");
@@ -348,7 +364,6 @@
 
     gameOver(reason) {
       setText(byId("over-reason"), reason);
-      setText(byId("final-score"), this.score);
       AR.audio.play("gameOver");
       this.state.go(State.GAME_OVER);
     }
@@ -365,11 +380,14 @@
         this.highScore = this.score;
         storage.set("highScore", this.highScore);
       }
-      this.showHighScore();
+      this.showScores();
     }
 
-    /** Fills in every high score on the page, and the "new record" badges. */
-    showHighScore() {
+    /** Fills in the scores on every screen, and the "new record" badges. */
+    showScores() {
+      for (const element of document.querySelectorAll(".run-score")) {
+        setText(element, this.score);
+      }
       for (const element of document.querySelectorAll(".high-score")) {
         setText(element, this.highScore);
       }
@@ -387,7 +405,9 @@
     updateHud() {
       const seconds = Math.ceil(this.timeLeft);
       setText(this.ui.level, `${this.levelIndex + 1}. ${this.level.name}`);
-      setText(this.ui.coins, `${this.collected}/${this.level.coins.goal}`);
+      const { goal } = this.level.coins;
+      setText(this.ui.coins, `${this.collected}/${goal}`);
+      this.ui.progress.style.transform = `scaleX(${this.collected / goal})`;
       setText(this.ui.score, this.score);
       setText(this.ui.time, `${seconds}s`);
       this.ui.time.classList.toggle("low", seconds <= 5);

@@ -3,7 +3,7 @@
  * and the artwork for every entity.
  *
  * Everything draws in world units. The world is always 450 units wide, and
- * its height follows the shape of the canvas (780 in the desktop frame).
+ * its height follows the shape of the canvas (800 in the desktop frame).
  *
  * shadowBlur is far too slow to run on every shape in every frame, so glowing
  * art is painted once into a cached sprite at the screen's exact resolution
@@ -88,7 +88,7 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d", { alpha: false });
       this.width = WORLD_WIDTH;
-      this.height = 780;
+      this.height = 800;
       this.top = 0; // lower edge of the HUD; the game keeps this up to date
       this.scale = 1; // CSS pixels per world unit
       this.dpr = 0;
@@ -123,7 +123,7 @@
       this.background = radial(this.ctx, x, y, reach, [[0, "#0d1326"], [1, "#050816"]]);
       this.vignette = radial(this.ctx, x, y, reach, [
         [0, "rgb(255 30 60 / 0%)"],
-        [1, "rgb(255 30 60 / 65%)"],
+        [1, "rgb(255 30 60 / 45%)"],
       ], reach * 0.6);
     }
 
@@ -137,7 +137,7 @@
 
   // Planets are painted lit from the upper left, then dimmed with this haze so
   // they sit far behind the action and never compete with it.
-  const HAZE = "rgb(7 11 30 / 42%)";
+  const HAZE = "rgb(7 11 30 / 60%)";
 
   /** Run paint(c) clipped to a disc of the given radius. */
   function onDisc(c, radius, paint) {
@@ -159,7 +159,7 @@
       c.fillRect(-r, -r, r * 2, r * 2);
       // Rim: a ring of light that fades toward the night side
       c.fillStyle = radial(c, r * 0.1, r * 0.12, r * 1.16, [
-        [0, rim + "00"], [0.8, rim + "00"], [1, rim + "a6"],
+        [0, rim + "00"], [0.8, rim + "00"], [1, rim + "78"],
       ]);
       c.fillRect(-r, -r, r * 2, r * 2);
     });
@@ -168,7 +168,7 @@
   /** Soft halo of atmosphere outside the disc. */
   function paintAtmosphere(c, r, color, reach) {
     c.fillStyle = radial(c, -r * 0.06, -r * 0.06, r * reach, [
-      [0, color + "4d"], [0.92 / reach, color + "4d"], [1, color + "00"],
+      [0, color + "38"], [0.92 / reach, color + "38"], [1, color + "00"],
     ]);
     circle(c, 0, 0, r * (reach + 0.1));
     c.fill();
@@ -188,10 +188,10 @@
 
   function paintGasGiant(c, r) {
     const rings = [
-      [1.42, 0.10, "rgb(150 140 190 / 28%)"],
-      [1.58, 0.15, "rgb(205 180 190 / 46%)"],
-      [1.78, 0.13, "rgb(170 150 200 / 36%)"],
-      [1.98, 0.05, "rgb(150 190 230 / 30%)"],
+      [1.42, 0.10, "rgb(150 140 190 / 20%)"],
+      [1.58, 0.15, "rgb(205 180 190 / 32%)"],
+      [1.78, 0.13, "rgb(170 150 200 / 25%)"],
+      [1.98, 0.05, "rgb(150 190 230 / 21%)"],
     ];
     const drawRings = (front) => {
       c.save();
@@ -336,9 +336,9 @@
 
   /** Far stars are small, dim and slow; near ones the opposite. */
   const STAR_LAYERS = [
-    { count: 80, size: 0.7, speed: 18, alpha: 0.5, color: "#8fa8ff" },
-    { count: 40, size: 1.2, speed: 48, alpha: 0.7, color: "#bfe9ff" },
-    { count: 14, size: 1.8, speed: 110, alpha: 0.95, color: "#ffffff" },
+    { count: 80, size: 0.7, speed: 18, alpha: 0.4, color: "#8fa8ff" },
+    { count: 40, size: 1.2, speed: 48, alpha: 0.45, color: "#bfe9ff" },
+    { count: 14, size: 1.8, speed: 110, alpha: 0.45, color: "#ffffff" },
   ];
 
   const PLANET_SPEED = 0.15 * 110; // 0.15x the nearest stars
@@ -346,8 +346,8 @@
 
   /** x and y are 0..1 fractions. y runs along a loop twice the screen height. */
   const PLANETS = [
-    { key: "gas-giant", radius: 56, halfSize: 126, x: 0.8, y: 0.54, paint: paintGasGiant },
-    { key: "molten", radius: 46, halfSize: 70, x: 0.14, y: 0.8, paint: paintMoltenPlanet },
+    { key: "gas-giant", radius: 56, halfSize: 126, x: 0.8, y: 0.47, paint: paintGasGiant },
+    { key: "molten", radius: 46, halfSize: 70, x: 0.14, y: 0.86, paint: paintMoltenPlanet },
     { key: "ice", radius: 24, halfSize: 34, x: 0.72, y: 0.04, paint: paintIcePlanet },
     { key: "moon", radius: 34, halfSize: 42, x: 0.2, y: 0.29, paint: paintMoon },
   ];
@@ -356,9 +356,9 @@
   const NEBULA_FADE = 1.5; // seconds to blend from one level's colours to the next
   const NEBULA_TEXTURE = 256; // soft enough that a small texture looks the same
   const NEBULAE = [
-    { size: 330, x: 0.2, y: 0.42, alpha: 0.18 },
-    { size: 290, x: 0.85, y: 0.72, alpha: 0.16 },
-    { size: 310, x: 0.6, y: 0.08, alpha: 0.14 },
+    { size: 330, x: 0.2, y: 0.42, alpha: 0.28 },
+    { size: 290, x: 0.85, y: 0.72, alpha: 0.26 },
+    { size: 310, x: 0.6, y: 0.08, alpha: 0.25 },
   ].map((cloud) => ({
     ...cloud,
     // Each cloud is a random cluster of soft puffs: x, y, radius, strength.
@@ -655,7 +655,7 @@
 
     applyShake(ctx) {
       if (this.shakeLeft === 0 || reducedMotion.matches) return;
-      const strength = 4 + 5 * (this.shakeLeft / SHAKE_TIME);
+      const strength = 2 + 4 * (this.shakeLeft / SHAKE_TIME);
       const angle = Math.random() * TAU;
       ctx.translate(Math.cos(angle) * strength, Math.sin(angle) * strength);
     }
@@ -957,13 +957,14 @@
 
       ctx.save();
       ctx.translate(ship.x, ship.y);
-      if (ship.blinkedOut) ctx.globalAlpha = 0.2;
+      if (ship.blinkedOut) ctx.globalAlpha = 0.35;
 
       ctx.save();
       ctx.rotate(bank);
       ctx.scale(1 - Math.abs(bank) * 0.6, 1); // narrower while rolled into a turn
       for (const x of [-3.5, 3.5]) {
         ctx.save();
+        ctx.globalCompositeOperation = "lighter";
         ctx.translate(x, 13);
         ctx.scale(0.7, length);
         drawSprite(ctx, `flame${flame}`, 14, 30, (c) => paintFlame(c, flame));
@@ -1004,10 +1005,13 @@
       ctx.save();
       ctx.translate(coin.x, coin.y);
       ctx.scale(pop, pop);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       drawSprite(ctx, "coin-glow", 34, 34, (c) => {
-        c.fillStyle = radial(c, 0, 0, 34, [[0, "#ffd23f8c"], [1, "#ffd23f00"]]);
+        c.fillStyle = radial(c, 0, 0, 34, [[0, "#ffd23f80"], [1, "#ffd23f00"]]);
         c.fillRect(-34, -34, 68, 68);
       });
+      ctx.restore();
       ctx.save();
       ctx.scale(Math.max(0.16, Math.abs(turn)), 1);
       drawSprite(ctx, "coin", 15, 15, paintCoin);
@@ -1061,6 +1065,7 @@
       const length = vertical ? world.height : world.width;
 
       if (laser.firing) {
+        ctx.globalCompositeOperation = "lighter";
         const halo = radius * (3 + Math.sin(laser.age * 60) * 0.3);
         const edge = 0.5 * (radius / halo); // solid beam edge as a gradient stop
         ctx.fillStyle = linear(ctx, -halo, 0, halo, 0, [
