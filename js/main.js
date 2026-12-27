@@ -5,10 +5,13 @@
   "use strict";
 
   const { Renderer, Backdrop, ParticleSystem, ScreenEffects } = AR.vfx;
-  const { MAX_LIVES, Player, Coin, Obstacle, Drone, Laser, PowerUp, Boss } = AR.entities;
+  const { MAX_LIVES, Player, Coin, PowerUp, Asteroid, Drone, Laser, Boss } = AR.entities;
 
   // Longest step simulated in one frame, so a stall never causes a huge jump.
   const MAX_DT = 0.05;
+
+  const RARE_DROP_CHANCE = 0.12; // weapon pod from a destroyed large rock
+  const WEAPON_NAMES = ["", "Twin shot!", "Triple shot!"]; // by tier, from 1
 
   /* ---------- State manager ---------- */
 
@@ -33,8 +36,8 @@
   // Seconds before a screen's button works, so a tap or key press meant for the
   // game cannot skip it. The win screen itself only appears after 1.4 seconds.
   const BUTTON_DELAY = {
-    [State.LEVEL_COMPLETE]: 0.4,
-    [State.GAME_OVER]: 0.4,
+    [State.LEVEL_COMPLETE]: 0.7,
+    [State.GAME_OVER]: 0.7,
     [State.WIN]: 1.5,
   };
 
@@ -76,9 +79,13 @@
       let lastY = 0;
 
       window.addEventListener("keydown", (event) => {
-        if (!KEY_AXES[event.code] || event.ctrlKey || event.metaKey || event.altKey) return;
-        event.preventDefault(); // stop arrow keys scrolling the page
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const isFire = event.code === "Space";
+        if (!isFire && !KEY_AXES[event.code]) return;
         this.held.add(event.code);
+        // Stops arrows from scrolling. A fresh press of Space must still work on
+        // a focused button, but one held since the fight must not click it.
+        if (!isFire || event.repeat) event.preventDefault();
       });
       window.addEventListener("keyup", (event) => this.held.delete(event.code));
 
@@ -105,13 +112,14 @@
       canvas.addEventListener("lostpointercapture", release);
     }
 
-    /** Current key axes, each from -1 to 1. */
+    /** Key directions from -1 to 1. Dragging fires by itself. */
     read() {
       const pressed = (axis, sign) =>
-        [...this.held].some((code) => KEY_AXES[code][axis] === sign) ? 1 : 0;
+        [...this.held].some((code) => KEY_AXES[code]?.[axis] === sign) ? 1 : 0;
       return {
         x: pressed(0, 1) - pressed(0, -1),
         y: pressed(1, 1) - pressed(1, -1),
+        firing: this.held.has("Space") || this.pointerId !== null,
       };
     }
 
@@ -126,7 +134,10 @@
   const byId = (id) => document.getElementById(id);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const randomIn = ([min, max]) => min + Math.random() * (max - min);
-  const randomSign = () => (Math.random() < 0.5 ? -1 : 1);
+  const shuffle = (items) => items
+    .map((item) => [Math.random(), item])
+    .sort((a, b) => a[0] - b[0])
+    .map(([, item]) => item);
 
   const describeGoal = (level) =>
     `Collect ${level.coins.goal} coins in ${level.time} seconds.`;
@@ -164,6 +175,8 @@
         hud: byId("hud"),
         level: byId("level"),
         lives: byId("lives"),
+        weapon: byId("weapon"),
+        weaponTier: byId("weapon-tier"),
         coins: byId("coins"),
         progress: byId("progress"),
         score: byId("score"),
@@ -307,6 +320,7 @@
       this.boss = null; // also in hazards
       this.coins = [];
       this.powerUps = [];
+      this.bullets = [];
       this.hazards = []; // everything that hurts the ship
       this.timers = []; // repeating level events, run on game time
       this.particles.clear();
@@ -330,12 +344,17 @@
       this.showLives();
       this.measureHud();
 
-      if (level.asteroids) this.spawnAsteroids(level.asteroids);
-      if (level.drones) this.spawnDrones(level.drones);
-      if (level.boss) this.spawnBoss(level.boss);
-      if (level.lasers) this.every(level.lasers.every, () => this.spawnLaser(level.lasers));
-      for (const config of level.powerUps || []) {
-        this.every(config.every, () => this.spawnPowerUp(config));
+      const { asteroids, drones, lasers, boss, powerUps } = level;
+      if (boss) this.spawnBoss(boss);
+      this.spawnAsteroids(asteroids);
+      this.every(asteroids.every, () => this.spawnAsteroids(asteroids));
+      if (drones) {
+        this.spawnDrones(drones);
+        this.every(drones.returnAfter, () => this.spawnDrones(drones));
+      }
+      if (lasers) this.every(lasers.every, () => this.spawnLaser(lasers));
+      for (const powerUp of powerUps) {
+        this.every(powerUp.every, () => this.dropPowerUp(powerUp));
       }
       this.fillCoins();
     }
@@ -368,9 +387,10 @@
       this.state.go(State.GAME_OVER);
     }
 
-    /** Repeat an action on game time, so pausing and restarting just work. */
-    every(seconds, action) {
-      this.timers.push({ seconds, left: seconds, action });
+    /** Repeat an action every few seconds: a number, or a [min, max] range. */
+    every(interval, action) {
+      const wait = () => (Array.isArray(interval) ? randomIn(interval) : interval);
+      this.timers.push({ left: wait(), wait, action });
     }
 
     /* ----- HUD and layout ----- */
@@ -411,6 +431,14 @@
       setText(this.ui.score, this.score);
       setText(this.ui.time, `${seconds}s`);
       this.ui.time.classList.toggle("low", seconds <= 5);
+      this.showWeapon();
+    }
+
+    showWeapon() {
+      const { weaponTier, weaponTime } = this.player;
+      this.ui.weapon.hidden = weaponTier === 1;
+      setText(this.ui.weaponTier, `${weaponTier}X`);
+      this.ui.weapon.classList.toggle("ending", weaponTime < 3);
     }
 
     showLives() {
@@ -441,6 +469,7 @@
     resize() {
       const oldHeight = this.renderer.height;
       this.renderer.resize();
+      AR.vfx.paintRocksAhead();
       this.measureHud();
       // Keep coins reachable when the world changes height (phone rotation).
       const ratio = this.renderer.height / oldHeight;
@@ -452,31 +481,58 @@
 
     /* ----- Spawning ----- */
 
-    /** Asteroids start spread across the top, well away from the ship. */
-    spawnAsteroids({ count, radius, speed }) {
-      const { width, height, top } = this.renderer;
-      // On short screens, squeeze the band rather than start next to the ship.
-      const depth = clamp(this.player.y - 260 - top, 0, height * 0.3);
-      for (let i = 0; i < count; i++) {
+    /** One group of rocks, sharing a direction so the gaps between them stay open. */
+    spawnAsteroids({ most, group, radius, speed, sides }) {
+      const onScreen = this.hazards.filter((hazard) => hazard instanceof Asteroid).length;
+      const count = Math.min(Math.round(randomIn(group)), most - onScreen);
+      const pace = randomIn(speed);
+      if (Math.random() < sides) this.spawnFromSide(count, radius, pace);
+      else this.spawnFromTop(count, radius, pace);
+    }
+
+    /** Four lanes and at most three rocks, so there is always a way through. */
+    spawnFromTop(count, radius, pace) {
+      const { width, top } = this.renderer;
+      const nearHud = this.player.y < top + 200;
+      const lanes = shuffle([0.125, 0.375, 0.625, 0.875].map((at) => at * width))
+        .filter((x) => !nearHud || Math.abs(x - this.player.x) > 120);
+      const vx = randomIn([-0.3, 0.3]) * pace;
+
+      for (const x of lanes.slice(0, count)) {
         const r = randomIn(radius);
-        const pace = randomIn(speed);
-        const angle = randomIn([0.35, 0.85]); // radians away from vertical
-        this.hazards.push(new Obstacle(
-          r + ((i + Math.random()) / count) * (width - r * 2),
-          top + r + Math.random() * depth,
-          { radius: r, vx: Math.sin(angle) * pace * randomSign(), vy: Math.cos(angle) * pace }
-        ));
+        const y = -r - randomIn([0, 70]);
+        this.hazards.push(new Asteroid(x + randomIn([-8, 8]), y, { radius: r, vx, vy: pace }));
       }
     }
 
-    spawnDrones({ count, speed }) {
-      const { width, top } = this.renderer;
+    /** Enters on the side further from the ship, drifting gently downward. */
+    spawnFromSide(count, radius, pace) {
+      const { width, height } = this.renderer;
+      const nearEdge = Math.min(this.player.x, width - this.player.x) < 150;
+      const fromLeft = nearEdge ? this.player.x > width / 2 : Math.random() < 0.5;
+      const angle = randomIn([0.2, 0.55]); // radians below horizontal
+      const vx = Math.cos(angle) * pace * (fromLeft ? 1 : -1);
+      const vy = Math.sin(angle) * pace;
+
+      const first = this.coinTop() + 20;
+      const last = Math.max(first, height * 0.6 - count * 110);
+      const y = randomIn([first, last]);
       for (let i = 0; i < count; i++) {
-        this.hazards.push(new Drone(
-          ((i + 0.5) / count) * width,
-          top + 30,
-          { speed: randomIn(speed), flank: i % 2 ? 1 : -1 }
-        ));
+        const r = randomIn(radius);
+        const outside = r + randomIn([0, 60]);
+        const x = fromLeft ? -outside : width + outside;
+        this.hazards.push(new Asteroid(x, y + i * 110, { radius: r, vx, vy }));
+      }
+    }
+
+    /** Tops up to `count`, so destroyed drones come back after a while. */
+    spawnDrones({ count, speed }) {
+      const { width } = this.renderer;
+      const flanks = this.hazards.filter((hazard) => hazard instanceof Drone).map((d) => d.flank);
+      for (const flank of [-1, 1].slice(0, count)) {
+        if (flanks.includes(flank)) continue;
+        const x = width * (0.5 + flank * 0.25);
+        this.hazards.push(new Drone(x, -20, { speed: randomIn(speed), flank }));
       }
     }
 
@@ -508,9 +564,9 @@
       this.boss = null;
     }
 
-    spawnPowerUp({ type, duration }) {
-      const x = randomIn([40, this.renderer.width - 40]);
-      this.powerUps.push(new PowerUp(x, this.renderer.top - 20, { type, duration }));
+    /** Falls from the top unless a position is given. */
+    dropPowerUp(powerUp, x = randomIn([40, this.renderer.width - 40]), y = -20) {
+      this.powerUps.push(new PowerUp(x, y, powerUp));
     }
 
     /** Keep coins on screen, but never more than the level still needs. */
@@ -548,7 +604,7 @@
       this.particles.burst(coin.x, coin.y, "#ffc21f", 16);
       this.particles.text(coin.x, coin.y - 20, `+${coin.value}`, "#fff3b8");
       if (this.boss) {
-        this.boss.takeDamage(1);
+        this.boss.hp -= 1; // the last coin wins the level, which destroys it
         this.particles.burst(this.boss.x, this.boss.y, "#ff8a3d", 10);
       }
       AR.audio.play("coin");
@@ -558,8 +614,67 @@
       powerUp.dead = true;
       this.player.applyPowerUp(powerUp);
       this.particles.burst(powerUp.x, powerUp.y, powerUp.color, 20);
-      this.particles.text(powerUp.x, powerUp.y - 24, powerUp.label, powerUp.color);
+      const label = {
+        weapon: WEAPON_NAMES[this.player.weaponTier - 1],
+        shield: "Shield!",
+        speed: "Speed boost!",
+      }[powerUp.type];
+      this.particles.text(powerUp.x, powerUp.y - 24, label, powerUp.color);
       AR.audio.play("powerUp");
+    }
+
+    fire() {
+      const shots = this.player.fire();
+      if (!shots.length) return;
+      this.bullets.push(...shots);
+      AR.audio.play("shoot");
+    }
+
+    moveBullets(dt) {
+      for (const bullet of this.bullets) {
+        bullet.update(dt, this.renderer);
+        const target = this.hazards.find((hazard) =>
+          hazard.stopsBullets && !hazard.dead && bullet.hits(hazard) && this.isStruck(hazard, bullet));
+        if (!target) continue;
+        bullet.dead = true;
+        this.shootTarget(target, bullet);
+      }
+      this.bullets = this.bullets.filter((bullet) => !bullet.dead);
+    }
+
+    /** The boss is far from round, so only its hull stops bullets. */
+    isStruck(hazard, bullet) {
+      return hazard !== this.boss || hazard.collides(bullet);
+    }
+
+    shootTarget(target, bullet) {
+      if (target === this.boss) {
+        this.particles.burst(bullet.x, bullet.y, "#7fdcff", 3, { speed: 120 });
+        return;
+      }
+      target.hp -= 1;
+      if (target.hp > 0) {
+        this.particles.burst(bullet.x, bullet.y, "#ff9a4a", 5, { speed: 140 });
+        return;
+      }
+      target.dead = true;
+      this.score += target.value;
+      this.breakApart(target);
+      this.particles.text(target.x, target.y, `+${target.value}`, "#ffd9b0");
+      if (target.isLarge && Math.random() < RARE_DROP_CHANCE) {
+        const pod = this.level.powerUps.find((powerUp) => powerUp.type === "weapon");
+        this.dropPowerUp(pod, target.x, target.y);
+      }
+    }
+
+    breakApart(hazard) {
+      if (hazard instanceof Asteroid) {
+        this.particles.shatter(hazard);
+        AR.audio.play("rockBreak");
+      } else if (hazard instanceof Drone) {
+        this.particles.burst(hazard.x, hazard.y, "#c86bff", 22);
+        AR.audio.play("rockBreak");
+      }
     }
 
     hitPlayer() {
@@ -594,8 +709,10 @@
       const { player } = this;
       const alive = (entity) => !entity.dead;
 
-      player.update(dt, world, this.input.read());
-      player.emit(this.particles, dt);
+      const input = this.input.read();
+      player.update(dt, world, input);
+      player.leaveTrail(this.particles, dt);
+      if (input.firing) this.fire();
 
       for (const coin of this.coins) {
         coin.update(dt);
@@ -617,22 +734,24 @@
       for (const timer of this.timers) {
         timer.left -= dt;
         if (timer.left <= 0) {
-          timer.left += timer.seconds;
+          timer.left += timer.wait();
           timer.action();
         }
       }
 
+      this.moveBullets(dt);
+      this.hazards = this.hazards.filter(alive);
+
       let struck = false;
       for (const hazard of this.hazards) {
         hazard.update(dt, world, player);
-        hazard.emit(this.particles, dt);
-        if (hazard.cue) {
-          AR.audio.play(hazard.cue);
-          hazard.cue = null;
-        }
+        hazard.leaveTrail(this.particles, dt);
         if (!hazard.collides(player)) continue;
         struck = true;
-        if (hazard.breaksOnHit) hazard.dead = true;
+        if (hazard.breaksOnHit) {
+          hazard.dead = true;
+          this.breakApart(hazard);
+        }
       }
       this.hazards = this.hazards.filter(alive);
       if (struck) this.hitPlayer();
@@ -656,7 +775,7 @@
 
     drawWorld(ctx) {
       this.particles.drawSparks(ctx);
-      for (const entity of [...this.coins, ...this.powerUps, ...this.hazards]) {
+      for (const entity of [...this.bullets, ...this.coins, ...this.powerUps, ...this.hazards]) {
         entity.draw(ctx, this.renderer);
       }
       if (this.player.lives > 0) this.player.draw(ctx);

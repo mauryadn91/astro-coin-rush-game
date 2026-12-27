@@ -54,6 +54,63 @@
     c.shadowBlur = blur * spriteScale;
   }
 
+  /* ---------- Noise: gives rocks, planets and gas clouds a natural texture ---------- */
+
+  const NOISE_GRID = Array.from({ length: 64 * 64 }, Math.random);
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const smoothstep = (from, to, value) =>
+    smooth(Math.max(0, Math.min(1, (value - from) / (to - from))));
+
+  /** Random values on a grid, blended smoothly in between. */
+  function valueNoise(x, y) {
+    const column = Math.floor(x);
+    const row = Math.floor(y);
+    const at = (dx, dy) => NOISE_GRID[((row + dy) & 63) * 64 + ((column + dx) & 63)];
+    const tx = smooth(x - column);
+    const ty = smooth(y - row);
+    const upper = at(0, 0) + (at(1, 0) - at(0, 0)) * tx;
+    const lower = at(0, 1) + (at(1, 1) - at(0, 1)) * tx;
+    return upper + (lower - upper) * ty;
+  }
+
+  /** Several sizes of noise added up: big shapes with fine detail. 0 to 1. */
+  function layeredNoise(x, y) {
+    let sum = 0;
+    for (let layer = 0, strength = 0.5; layer < 5; layer++, strength /= 2) {
+      sum += valueNoise(x, y) * strength;
+      x *= 2.03;
+      y *= 2.03;
+    }
+    return sum;
+  }
+
+  /** Canvas filled pixel by pixel; pixel(u, v) returns [grey, alpha], 0 to 255. */
+  function paintPixels(size, pixel) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const c = canvas.getContext("2d");
+    const image = c.createImageData(size, size);
+    for (let i = 0; i < size * size; i++) {
+      const [grey, alpha] = pixel((i % size) / size, Math.floor(i / size) / size);
+      image.data.fill(grey, i * 4, i * 4 + 3);
+      image.data[i * 4 + 3] = alpha;
+    }
+    c.putImageData(image, 0, 0);
+    return canvas;
+  }
+
+  const GRAIN = paintPixels(128, (u, v) =>
+    [128 + (layeredNoise(u * 9, v * 9) - 0.48) * 420, 255]);
+
+  /** Rough surface over what is already painted. stretch > 1 pulls it sideways. */
+  function addGrain(c, radius, strength, stretch = 1) {
+    c.save();
+    c.globalCompositeOperation = "overlay";
+    c.globalAlpha = strength;
+    c.drawImage(GRAIN, -radius * stretch, -radius, radius * 2 * stretch, radius * 2);
+    c.restore();
+  }
+
   function polygon(c, points) {
     c.beginPath();
     for (const [x, y] of points) c.lineTo(x, y);
@@ -148,11 +205,12 @@
     c.restore();
   }
 
-  /** Night side, haze and the bright atmospheric rim on the lit edge. */
+  /** Night side, haze and the bright atmospheric rim, leaving a lit crescent. */
   function shadePlanet(c, r, rim) {
     onDisc(c, r, () => {
-      c.fillStyle = radial(c, -r * 0.45, -r * 0.5, r * 1.75, [
-        [0, "rgb(2 4 14 / 0%)"], [0.45, "rgb(2 4 14 / 25%)"], [0.8, "rgb(2 4 14 / 88%)"], [1, "rgb(2 4 14 / 96%)"],
+      c.fillStyle = radial(c, -r * 0.75, -r * 0.75, r * 2, [
+        [0.1, "rgb(255 244 224 / 34%)"], [0.34, "rgb(255 244 224 / 4%)"],
+        [0.36, "rgb(2 4 14 / 4%)"], [0.62, "rgb(2 4 14 / 76%)"], [0.8, "rgb(2 4 14 / 96%)"],
       ]);
       c.fillRect(-r, -r, r * 2, r * 2);
       c.fillStyle = HAZE;
@@ -221,6 +279,7 @@
         [-0.34, 0.16, "#c9ada2"], [-0.14, 0.08, "#97788a"], [0.02, 0.14, "#b8968f"],
         [0.2, 0.1, "#80698a"], [0.38, 0.16, "#b39490"], [0.58, 0.12, "#7f6788"], [0.8, 0.22, "#665a82"],
       ]);
+      addGrain(c, r, 0.55, 5); // stretched into streaks of cloud
       // Storm
       c.fillStyle = "rgb(214 170 150 / 70%)";
       c.beginPath();
@@ -274,6 +333,7 @@
         c.arc(cx, cy, cr, -0.5, 2.1);
         c.stroke();
       }
+      addGrain(c, r, 0.7);
     });
     shadePlanet(c, r, "#cfe2ff");
   }
@@ -298,9 +358,9 @@
       }
 
       // Lava rivers between the plates
-      neon(c, "#ff7a3d", 4);
-      c.strokeStyle = "#e8894f";
-      c.lineWidth = r * 0.028;
+      neon(c, "#ff7a3d", 3);
+      c.strokeStyle = "rgb(226 124 72 / 60%)";
+      c.lineWidth = r * 0.022;
       c.lineJoin = "round";
       c.beginPath();
       for (const line of [
@@ -314,6 +374,7 @@
       }
       c.stroke();
       c.shadowBlur = 0;
+      addGrain(c, r, 0.9);
     });
     shadePlanet(c, r, "#ff9a78");
   }
@@ -328,6 +389,7 @@
         [-0.98, 0.3, "#b9dbe4"], [-0.6, 0.08, "#5c9db2"], [-0.3, 0.18, "#2f6c8a"],
         [-0.02, 0.07, "#8cc3cf"], [0.28, 0.16, "#2c6484"], [0.55, 0.06, "#6fb0c0"], [0.88, 0.24, "#9cc8d6"],
       ]);
+      addGrain(c, r, 0.6, 3);
     });
     shadePlanet(c, r, "#a8f0ff");
   }
@@ -336,10 +398,12 @@
 
   /** Far stars are small, dim and slow; near ones the opposite. */
   const STAR_LAYERS = [
-    { count: 80, size: 0.7, speed: 18, alpha: 0.4, color: "#8fa8ff" },
-    { count: 40, size: 1.2, speed: 48, alpha: 0.45, color: "#bfe9ff" },
-    { count: 14, size: 1.8, speed: 110, alpha: 0.45, color: "#ffffff" },
+    { count: 90, size: 1.5, speed: 18, alpha: 0.5 },
+    { count: 40, size: 2.4, speed: 48, alpha: 0.6 },
+    { count: 12, size: 3.8, speed: 110, alpha: 0.65 },
   ];
+  // Cool white, pale blue and soft gold. White is listed twice: it is common.
+  const STAR_COLORS = ["#f4f7ff", "#f4f7ff", "#a9c6ff", "#ffdca0"];
 
   const PLANET_SPEED = 0.15 * 110; // 0.15x the nearest stars
   const PLANET_REACH = 140; // no planet, rings included, extends further than this
@@ -354,25 +418,27 @@
 
   const NEBULA_SPEED = 5;
   const NEBULA_FADE = 1.5; // seconds to blend from one level's colours to the next
-  const NEBULA_TEXTURE = 256; // soft enough that a small texture looks the same
+  const NEBULA_TEXTURE = 192; // soft enough that a small texture looks the same
+  const DUST_COLOR = "#a8937c";
   const NEBULAE = [
-    { size: 330, x: 0.2, y: 0.42, alpha: 0.28 },
-    { size: 290, x: 0.85, y: 0.72, alpha: 0.26 },
-    { size: 310, x: 0.6, y: 0.08, alpha: 0.25 },
-  ].map((cloud) => ({
-    ...cloud,
-    // Each cloud is a random cluster of soft puffs: x, y, radius, strength.
-    puffs: Array.from({ length: 16 }, () => {
-      const angle = Math.random() * TAU;
-      const distance = Math.random() * 0.55;
-      return [
-        Math.cos(angle) * distance,
-        Math.sin(angle) * distance * 0.7,
-        0.16 + Math.random() * 0.28,
-        0.25 + Math.random() * 0.4,
-      ];
-    }),
-  }));
+    { size: 330, x: 0.2, y: 0.42, alpha: 0.42 },
+    { size: 290, x: 0.85, y: 0.72, alpha: 0.4 },
+    { size: 310, x: 0.6, y: 0.08, alpha: 0.38 },
+    { size: 380, x: 0.5, y: 0.58, alpha: 0.26 }, // dust: the same colour in every level
+  ].map((cloud, i) => ({ ...cloud, shape: paintWisps(i * 11 + Math.random() * 8) }));
+
+  /** Uneven streaks of gas, fading out before the edge of the texture. */
+  function paintWisps(seed) {
+    return paintPixels(NEBULA_TEXTURE, (u, v) => {
+      const x = u * 2 - 1;
+      const y = v * 2 - 1;
+      // Bending the noise with more noise is what turns blobs into wisps.
+      const bend = layeredNoise(x * 1.6 + seed, y * 1.6 + seed) * 2.2;
+      const gas = layeredNoise(x * 1.9 + bend + seed, y * 2.6 + bend);
+      const fade = 1 - smoothstep(0.35, 1, Math.hypot(x, y));
+      return [255, 255 * smoothstep(0.34, 0.74, gas) * fade];
+    });
+  }
 
   // Kept apart from the sprites: these do not depend on the screen resolution.
   const nebulaTextures = new Map();
@@ -383,20 +449,19 @@
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = NEBULA_TEXTURE;
       const c = canvas.getContext("2d");
-      c.translate(NEBULA_TEXTURE / 2, NEBULA_TEXTURE / 2);
-      c.scale(NEBULA_TEXTURE / 2, NEBULA_TEXTURE / 2);
-      const puff = (x, y, radius, strength) => {
-        c.globalAlpha = strength;
-        c.fillStyle = radial(c, x, y, radius, [[0, color], [0.5, color + "73"], [1, color + "00"]]);
-        circle(c, x, y, radius);
-        c.fill();
-      };
-      puff(0, 0, 0.95, 0.55);
-      for (const values of NEBULAE[index].puffs) puff(...values);
+      c.drawImage(NEBULAE[index].shape, 0, 0);
+      c.globalCompositeOperation = "source-in"; // colour only where there is gas
+      c.fillStyle = color;
+      c.fillRect(0, 0, NEBULA_TEXTURE, NEBULA_TEXTURE);
       nebulaTextures.set(key, canvas);
     }
     return nebulaTextures.get(key);
   }
+
+  const starSprite = (color) => getSprite(`star${color}`, 4, 4, (c) => {
+    c.fillStyle = radial(c, 0, 0, 4, [[0, "#ffffff"], [0.3, color], [0.5, color + "55"], [1, color + "00"]]);
+    c.fillRect(-4, -4, 8, 8);
+  });
 
   class Backdrop {
     /** @param tint three #rrggbb nebula colours */
@@ -404,6 +469,7 @@
       this.tint = tint;
       this.oldTint = tint;
       this.fade = 1; // 0..1, how far the blend from oldTint has got
+      this.time = 0;
       this.nebulae = NEBULAE.map((cloud) => ({ ...cloud }));
       this.planets = PLANETS.map((planet) => ({ ...planet }));
       // Positions are 0..1 fractions so a resize never leaves empty areas.
@@ -412,6 +478,8 @@
         stars: Array.from({ length: config.count }, () => ({
           x: Math.random(),
           y: Math.random(),
+          color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)],
+          twinkle: 0.6 + Math.random() * 2, // speed, in radians per second
         })),
       }));
     }
@@ -424,6 +492,7 @@
     }
 
     update(dt, height, speedScale = 1) {
+      this.time += dt;
       this.fade = Math.min(1, this.fade + dt / NEBULA_FADE);
 
       for (const cloud of this.nebulae) {
@@ -466,7 +535,8 @@
       this.nebulae.forEach(({ size, x, y, alpha }, i) => {
         ctx.globalAlpha = alpha * strength;
         const top = y * (height + size * 2) - size * 2;
-        ctx.drawImage(nebulaTexture(i, tint[i]), x * width - size, top, size * 2, size * 2);
+        const color = tint[i] || DUST_COLOR;
+        ctx.drawImage(nebulaTexture(i, color), x * width - size, top, size * 2, size * 2);
       });
       ctx.restore();
     }
@@ -482,18 +552,14 @@
     }
 
     drawStars(ctx, width, height, layer) {
+      const { size, alpha, stars } = layer;
       ctx.save();
-      ctx.globalAlpha = layer.alpha;
-      ctx.fillStyle = layer.color;
-      ctx.beginPath();
-      for (const star of layer.stars) {
-        const x = star.x * width;
+      for (const { x, y, color, twinkle } of stars) {
+        ctx.globalAlpha = alpha * (0.75 + 0.25 * Math.sin(this.time * twinkle + x * 50));
         // Overshoot by the star's size so it slides on and off screen.
-        const y = star.y * (height + layer.size * 2) - layer.size;
-        ctx.moveTo(x + layer.size, y);
-        ctx.arc(x, y, layer.size, 0, TAU);
+        const top = y * (height + size * 2) - size * 2;
+        ctx.drawImage(starSprite(color), x * width - size, top, size * 2, size * 2);
       }
-      ctx.fill();
       ctx.restore();
     }
   }
@@ -507,11 +573,19 @@
     c.fillRect(-10, -10, 20, 20);
   });
 
+  const dustSprite = (color) => getSprite(`dust${color}`, 10, 10, (c) => {
+    c.fillStyle = radial(c, 0, 0, 10, [[0, color + "59"], [0.5, color + "2b"], [1, color + "00"]]);
+    c.fillRect(-10, -10, 20, 20);
+  });
+
   const MAX_PARTICLES = 260;
   // Trails stop here, which leaves room for bursts and explosions.
   const MAX_TRAIL_PARTICLES = 130;
 
-  /** Sparks, shockwave rings and floating text. A negative age is a delay. */
+  /**
+   * Kinds: spark, dust, chunk (a piece of rock), ring (a shockwave) and text.
+   * A negative age is a delay.
+   */
   class ParticleSystem {
     constructor() {
       this.items = [];
@@ -552,6 +626,29 @@
       this.add({ kind: "text", x, y, text, color, vy: -80, drag: 1.5, size: 18, life: 0.9 });
     }
 
+    /** A rock breaking up: a puff of dust, tumbling pieces and a few embers. */
+    shatter({ x, y, vx, vy, radius, variant }) {
+      const scatter = (speed) => {
+        const angle = Math.random() * TAU;
+        const pace = speed * (0.4 + Math.random() * 0.6);
+        return { x, y, vx: vx * 0.5 + Math.cos(angle) * pace, vy: vy * 0.5 + Math.sin(angle) * pace };
+      };
+      for (let i = 0; i < 7; i++) {
+        this.add({
+          ...scatter(70), kind: "dust", color: "#c2a07c",
+          size: radius * (0.7 + Math.random() * 0.6), life: 0.5 + Math.random() * 0.4,
+        });
+      }
+      for (let i = 0; i < Math.round(radius / 4); i++) {
+        this.add({
+          ...scatter(170), kind: "chunk", variant,
+          size: radius * (0.15 + Math.random() * 0.2), life: 0.5 + Math.random() * 0.4,
+          angle: Math.random() * TAU, spin: (Math.random() - 0.5) * 12, drag: 1.2,
+        });
+      }
+      this.burst(x, y, "#ff9a4a", 10, { speed: 190, size: 1.8 });
+    }
+
     /** Boss explosion: blasts across the hull, then one big final wave. */
     explode(x, y, radius) {
       this.items = []; // make room for all of it
@@ -584,15 +681,21 @@
       this.items = this.items.filter((p) => p.age < p.life);
     }
 
-    /** Sparks and rings, drawn under the ships. */
+    /** Everything but text, drawn under the ships. */
     drawSparks(ctx) {
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
       for (const p of this.items) {
         if (p.age < 0 || p.kind === "text") continue;
         const left = 1 - p.age / p.life;
+        const solid = p.kind === "chunk" || p.kind === "dust";
+        ctx.globalCompositeOperation = solid ? "source-over" : "lighter";
         ctx.globalAlpha = left;
-        if (p.kind === "ring") {
+        if (p.kind === "chunk") {
+          drawRock(ctx, p.x, p.y, p.angle + p.age * p.spin, p.size, p.variant);
+        } else if (p.kind === "dust") {
+          const half = p.size * (1.6 - left * 0.6); // spreads as it fades
+          ctx.drawImage(dustSprite(p.color), p.x - half, p.y - half, half * 2, half * 2);
+        } else if (p.kind === "ring") {
           ctx.strokeStyle = p.color;
           ctx.lineWidth = 1 + left * 6;
           circle(ctx, p.x, p.y, p.size * (1 - left * left));
@@ -752,54 +855,127 @@
     c.fill();
   }
 
-  const ASTEROID_VARIANTS = 5;
-  const ASTEROID_POINTS = 10;
-  // Outline radius per point, 0.86 to 1.06. The hitbox relies on that minimum.
-  const ASTEROIDS = Array.from({ length: ASTEROID_VARIANTS }, () =>
-    Array.from({ length: ASTEROID_POINTS }, () => 0.86 + Math.random() * 0.2));
-
-  /** Unit-sized rock, painted at radius 30 so it only ever scales down. */
-  function paintAsteroid(c, shape) {
-    const size = 30;
-    const outline = shape.map((reach, i) => {
-      const angle = (i / shape.length) * TAU;
-      return [Math.cos(angle) * reach * size, Math.sin(angle) * reach * size];
-    });
-    neon(c, "#ff6a1a", 9);
-    c.fillStyle = radial(c, -6, -8, size * 1.3, [
-      [0, "#ff9a3d"], [0.45, "#c8430f"], [1, "#4a1206"],
-    ]);
-    c.strokeStyle = "#ffa14d";
-    c.lineWidth = 2;
-    polygon(c, outline);
-    c.fill();
-    c.stroke();
-
-    // Facets give it a cut-rock look
-    c.shadowBlur = 0;
-    c.strokeStyle = "rgb(60 14 4 / 55%)";
-    c.lineWidth = 1.5;
+  function paintBullet(c) {
+    neon(c, "#3dc8ff", 7);
+    c.fillStyle = linear(c, 0, -10, 0, 12, [[0, "#ffffff"], [0.4, "#8ce6ff"], [1, "#2d8dff00"]]);
     c.beginPath();
-    for (let i = 0; i < outline.length; i += 2) {
-      const [x, y] = outline[i];
-      c.moveTo(x * 0.92, y * 0.92);
-      c.lineTo(x * 0.4, y * 0.4);
-    }
-    c.stroke();
+    c.ellipse(0, 0, 3, 11, 0, 0, TAU);
+    c.fill();
+  }
 
-    // Molten cracks
-    neon(c, "#ffd23f", 5);
-    c.strokeStyle = "#ffe08a";
-    c.lineWidth = 1.6;
+  const ROCK_VARIANTS = 6;
+  const ROCK_SIZE = 30; // painted radius; rocks in the game are this big or smaller
+  // Lit side, body and shadow of three kinds of stone
+  const STONES = [
+    ["#d3b28e", "#8a6b52", "#30231b"],
+    ["#c4bab0", "#7b726c", "#2a2629"],
+    ["#d39d72", "#8c573b", "#301a12"],
+  ];
+
+  const ROCKS = Array.from({ length: ROCK_VARIANTS }, (_, i) => {
+    const seed = Math.random() * TAU;
+    return {
+      stone: STONES[i % STONES.length],
+      // Two slow waves make it lopsided, the random part makes it rough. The
+      // hitbox relies on no point being closer than 0.87.
+      outline: Array.from({ length: 15 }, (_, n) => {
+        const angle = (n / 15) * TAU;
+        const reach = 0.99 + Math.sin(angle * 2 + seed) * 0.07 + Math.sin(angle * 3 - seed) * 0.04
+          + (Math.random() - 0.5) * 0.08;
+        return [angle, Math.max(0.87, reach) * ROCK_SIZE];
+      }),
+      craters: Array.from({ length: 6 }, (_, n) => {
+        const angle = seed + n * 2.4; // the golden angle spreads them evenly
+        const distance = 5 + n * 3.4;
+        const size = [8, 6.5, 5, 4, 3, 2.5][n] * (0.8 + Math.random() * 0.4);
+        return [Math.cos(angle) * distance, Math.sin(angle) * distance, size];
+      }),
+    };
+  });
+
+  /** Curves through the middle of each edge, so there are no sharp corners. */
+  function rockPath(c, outline) {
+    const points = outline.map(([angle, reach]) => [Math.cos(angle) * reach, Math.sin(angle) * reach]);
+    c.beginPath();
+    points.forEach(([x, y], i) => {
+      const [nextX, nextY] = points[(i + 1) % points.length];
+      const middle = [(x + nextX) / 2, (y + nextY) / 2];
+      if (i === 0) c.moveTo(...middle);
+      else c.quadraticCurveTo(x, y, ...middle);
+    });
+    const [[x, y], [nextX, nextY]] = points;
+    c.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+  }
+
+  function paintRock(c, { stone, outline, craters }) {
+    const [light, body, shadow] = stone;
+    const size = ROCK_SIZE;
+    rockPath(c, outline);
+    neon(c, "rgb(255 196 140 / 45%)", 5); // a little warmth, to stand out from the sky
+    c.fillStyle = radial(c, -size * 0.35, -size * 0.4, size * 1.55, [[0, light], [0.5, body], [1, shadow]]);
+    c.fill();
+    c.shadowBlur = 0;
+
+    c.save();
+    c.clip();
+    addGrain(c, size * 1.15, 0.3);
+    for (const [x, y, r] of craters) {
+      // Dark at the wall nearest the light, bright on the wall facing it
+      c.fillStyle = linear(c, x - r, y - r, x + r, y + r, [
+        [0, "rgb(18 11 8 / 85%)"], [0.55, "rgb(30 20 15 / 45%)"], [1, "rgb(255 226 190 / 45%)"],
+      ]);
+      c.beginPath();
+      c.ellipse(x, y, r, r * 0.85, 0.6, 0, TAU);
+      c.fill();
+    }
+    // Light catching the upper left edge
+    rockPath(c, outline);
+    c.strokeStyle = linear(c, -size, -size, size * 0.4, size * 0.4, [
+      [0, "rgb(255 236 210 / 85%)"], [1, "rgb(255 236 210 / 0%)"],
+    ]);
+    c.lineWidth = 2.6;
+    c.stroke();
+    c.restore();
+  }
+
+  /** Glowing cracks; a badly damaged rock shows all of them. */
+  function paintCracks(c, isBad) {
+    neon(c, "#ff7a1f", 5);
+    c.strokeStyle = "#ffb066";
+    c.lineWidth = 1.1;
     c.beginPath();
     for (const line of [
-      [[-17, -6], [-7, -2], [-3, 8], [5, 16]],
-      [[-7, -2], [3, -9], [13, -10]],
-      [[-3, 8], [9, 4], [17, 7]],
-    ]) {
+      [[-20, -8], [-12, -3], [-7, -5], [-2, 5], [4, 8], [7, 18]],
+      [[-7, -5], [1, -12], [8, -11], [15, -17]],
+      [[-2, 5], [-11, 10], [-14, 17]],
+      [[4, 8], [13, 4], [21, 7]],
+    ].slice(0, isBad ? 4 : 2)) {
       line.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
     }
     c.stroke();
+  }
+
+  const rockSprite = (variant) =>
+    getSprite(`rock${variant}`, 42, 42, (c) => paintRock(c, ROCKS[variant]));
+  const crackSprite = (isBad) =>
+    getSprite(`cracks${isBad}`, 42, 42, (c) => paintCracks(c, isBad));
+
+  /** Painting a rock takes a few milliseconds: too slow to do mid-game. */
+  function paintRocksAhead() {
+    ROCKS.forEach((_, variant) => rockSprite(variant));
+    crackSprite(false);
+    crackSprite(true);
+  }
+
+  function drawRock(ctx, x, y, angle, radius, variant, damage = 0) {
+    const scale = radius / ROCK_SIZE;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+    ctx.drawImage(rockSprite(variant), -42, -42, 84, 84);
+    if (damage > 0) ctx.drawImage(crackSprite(damage > 0.5), -42, -42, 84, 84);
+    ctx.restore();
   }
 
   function paintCoin(c) {
@@ -872,7 +1048,46 @@
     c.fill();
   }
 
-  function paintShot(c) {
+  /** Capsule with metal ends and a hot window saying 2X. */
+  function paintWeaponPod(c, color) {
+    // A thick line with round ends is a capsule.
+    const capsule = (length, thickness, stops) => {
+      c.strokeStyle = linear(c, 0, -thickness / 2, 0, thickness / 2, stops);
+      c.lineWidth = thickness;
+      c.beginPath();
+      c.moveTo(-length / 2, 0);
+      c.lineTo(length / 2, 0);
+      c.stroke();
+    };
+    neon(c, color, 12);
+    capsule(24, 30, [[0, "#ffffff"], [0.35, "#c9d3e4"], [1, "#57627c"]]);
+    c.shadowBlur = 0;
+    capsule(22, 22, [[0, "#ffb84d"], [0.5, "#f2660f"], [1, "#8f2503"]]);
+
+    neon(c, "#fff0b8", 4);
+    c.fillStyle = "#ffffff";
+    polygon(c, [[-10, -8], [-17, 1], [-13, 1], [-15, 8], [-7, -2], [-11, -2]]);
+    c.fill();
+    c.font = `900 13px ${FONT}`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("2X", 6, 0.5);
+    c.shadowBlur = 0;
+
+    // Shine along the top of the glass
+    c.fillStyle = "rgb(255 255 255 / 40%)";
+    c.beginPath();
+    c.ellipse(0, -8, 15, 1.8, 0, 0, TAU);
+    c.fill();
+  }
+
+  // Points of the icon inside each round power-up
+  const POWER_UP_ICONS = {
+    shield: [[0, -8], [7, -5], [6, 3], [0, 9], [-6, 3], [-7, -5]],
+    speed: [[2, -9], [-6, 2], [-1, 2], [-2, 9], [6, -2], [1, -2]],
+  };
+
+  function paintBossShot(c) {
     neon(c, "#ff1744", 10);
     c.fillStyle = "#ff1744";
     circle(c, 0, 0, 7);
@@ -1032,15 +1247,18 @@
       ctx.restore();
     },
 
-    obstacle(ctx, rock) {
-      const size = rock.radius / 30;
+    bullet(ctx, bullet) {
       ctx.save();
-      ctx.translate(rock.x, rock.y);
-      ctx.rotate(rock.angle);
-      ctx.scale(size, size);
-      drawSprite(ctx, `asteroid${rock.variant}`, 46, 46, (c) =>
-        paintAsteroid(c, ASTEROIDS[rock.variant]));
+      ctx.globalCompositeOperation = "lighter";
+      ctx.translate(bullet.x, bullet.y);
+      ctx.rotate(Math.atan2(bullet.vx, -bullet.vy));
+      drawSprite(ctx, "bullet", 13, 22, paintBullet);
       ctx.restore();
+    },
+
+    asteroid(ctx, rock) {
+      const damage = 1 - rock.hp / rock.toughness;
+      drawRock(ctx, rock.x, rock.y, rock.angle, rock.radius, rock.variant, damage);
     },
 
     drone(ctx, drone) {
@@ -1089,9 +1307,23 @@
     },
 
     powerUp(ctx, item) {
+      const { type, color, time } = item;
       ctx.save();
-      ctx.translate(item.x, item.y);
-      drawSprite(ctx, `powerup-${item.type}`, 34, 34, (c) => paintPowerUp(c, item.color, item.icon));
+      ctx.translate(item.x, item.y + Math.sin(time * 4) * 3);
+      if (type === "weapon") {
+        ctx.rotate(Math.sin(time * 2.6) * 0.14);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.65 + Math.sin(time * 6) * 0.35;
+        drawSprite(ctx, "pod-glow", 52, 52, (c) => {
+          c.fillStyle = radial(c, 0, 0, 52, [[0, color + "80"], [1, color + "00"]]);
+          c.fillRect(-52, -52, 104, 104);
+        });
+        ctx.restore();
+        drawSprite(ctx, "pod", 42, 30, (c) => paintWeaponPod(c, color));
+      } else {
+        drawSprite(ctx, `powerup-${type}`, 34, 34, (c) => paintPowerUp(c, color, POWER_UP_ICONS[type]));
+      }
       ctx.restore();
     },
 
@@ -1127,16 +1359,16 @@
       ctx.restore();
     },
 
-    projectile(ctx, shot) {
+    bossShot(ctx, shot) {
       ctx.save();
       ctx.translate(shot.x, shot.y);
-      drawSprite(ctx, "shot", 24, 24, paintShot);
+      drawSprite(ctx, "boss-shot", 24, 24, paintBossShot);
       ctx.restore();
     },
   };
 
   AR.vfx = {
     Renderer, Backdrop, ParticleSystem, ScreenEffects, art,
-    ASTEROID_VARIANTS, MAX_PARTICLES,
+    ROCK_VARIANTS, MAX_PARTICLES, paintRocksAhead,
   };
 })((window.AstroRush = window.AstroRush || {}));
