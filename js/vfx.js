@@ -2,8 +2,9 @@
  * vfx.js: all rendering. High-DPI canvas, backdrop, particles, screen effects
  * and the artwork for every entity.
  *
- * Everything draws in world units. The world is always 450 units wide, and
- * its height follows the shape of the canvas (800 in the desktop frame).
+ * Everything draws in world units. The canvas fills the window, and the size
+ * of a unit follows its tighter side: about 450 units fit across a portrait
+ * phone and about 600 fit down a landscape one, so nothing gets too small.
  *
  * shadowBlur is far too slow to run on every shape in every frame, so glowing
  * art is painted once into a cached sprite at the screen's exact resolution
@@ -12,8 +13,11 @@
 (function (AR) {
   "use strict";
 
-  const WORLD_WIDTH = 450;
-  const MAX_DPR = 3; // Beyond 3x the extra pixels cost speed and are not visible.
+  const MIN_WORLD_WIDTH = 450;
+  const MIN_WORLD_HEIGHT = 600;
+  const MIN_SCALE = 0.6; // CSS pixels per world unit
+  const MAX_SCALE = 1.8;
+  const MAX_DPR = 2; // beyond 2x a full window costs speed and looks the same
   const TAU = Math.PI * 2;
   const FONT = 'Orbitron, "Trebuchet MS", "Segoe UI", sans-serif';
 
@@ -144,7 +148,7 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d", { alpha: false });
-      this.width = WORLD_WIDTH;
+      this.width = MIN_WORLD_WIDTH;
       this.height = 800;
       this.top = 0; // lower edge of the HUD; the game keeps this up to date
       this.scale = 1; // CSS pixels per world unit
@@ -158,7 +162,9 @@
 
       this.dpr = window.devicePixelRatio || 1;
       const ratio = Math.min(this.dpr, MAX_DPR);
-      this.scale = rect.width / WORLD_WIDTH;
+      const fit = Math.min(rect.width / MIN_WORLD_WIDTH, rect.height / MIN_WORLD_HEIGHT);
+      this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fit));
+      this.width = rect.width / this.scale;
       this.height = rect.height / this.scale;
 
       // Setting canvas.width also resets the context, transform included.
@@ -170,9 +176,11 @@
         0, 0
       );
 
-      // Art must be repainted at the new resolution to stay sharp.
-      spriteScale = this.canvas.width / this.width;
-      sprites.clear();
+      // Art must be repainted at a new resolution to stay sharp.
+      if (spriteScale !== this.scale * ratio) {
+        spriteScale = this.scale * ratio;
+        sprites.clear();
+      }
 
       const x = this.width / 2;
       const y = this.height / 2;
@@ -398,9 +406,9 @@
 
   /** Far stars are small, dim and slow; near ones the opposite. */
   const STAR_LAYERS = [
-    { count: 90, size: 1.5, speed: 18, alpha: 0.5 },
-    { count: 40, size: 2.4, speed: 48, alpha: 0.6 },
-    { count: 12, size: 3.8, speed: 110, alpha: 0.65 },
+    { count: 130, size: 1.5, speed: 18, alpha: 0.5 },
+    { count: 60, size: 2.4, speed: 48, alpha: 0.6 },
+    { count: 18, size: 3.8, speed: 110, alpha: 0.65 },
   ];
   // Cool white, pale blue and soft gold. White is listed twice: it is common.
   const STAR_COLORS = ["#f4f7ff", "#f4f7ff", "#a9c6ff", "#ffdca0"];
@@ -530,9 +538,11 @@
     }
 
     drawNebulae(ctx, width, height, tint, strength) {
+      const spread = Math.max(1, width / 800); // bigger clouds on a wide screen
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      this.nebulae.forEach(({ size, x, y, alpha }, i) => {
+      this.nebulae.forEach(({ size: baseSize, x, y, alpha }, i) => {
+        const size = baseSize * spread;
         ctx.globalAlpha = alpha * strength;
         const top = y * (height + size * 2) - size * 2;
         const color = tint[i] || DUST_COLOR;
@@ -614,6 +624,22 @@
           size: size * (0.6 + Math.random() * 0.8),
           life: 0.4 + Math.random() * 0.4,
           age: -delay,
+        });
+      }
+    }
+
+    /** A shot landing: a flash, and sparks thrown back the way it came. */
+    impact(x, y, color) {
+      this.add({ x, y, color, size: 5, life: 0.12 });
+      for (let i = 0; i < 5; i++) {
+        const angle = (0.1 + Math.random() * 0.8) * Math.PI; // downward half
+        const pace = 80 + Math.random() * 160;
+        this.add({
+          x, y, color,
+          vx: Math.cos(angle) * pace,
+          vy: Math.sin(angle) * pace,
+          size: 1 + Math.random(),
+          life: 0.2 + Math.random() * 0.2,
         });
       }
     }
@@ -1030,7 +1056,7 @@
     c.fill();
   }
 
-  function paintPowerUp(c, color, icon) {
+  function paintPowerUp(c, color, icon, iconColor) {
     neon(c, color, 11);
     c.fillStyle = "#0a1230";
     c.strokeStyle = color;
@@ -1043,7 +1069,7 @@
     circle(c, 0, 0, 15);
     c.fill();
     neon(c, color, 5);
-    c.fillStyle = "#ffffff";
+    c.fillStyle = iconColor;
     polygon(c, icon);
     c.fill();
   }
@@ -1085,18 +1111,60 @@
   const POWER_UP_ICONS = {
     shield: [[0, -8], [7, -5], [6, 3], [0, 9], [-6, 3], [-7, -5]],
     speed: [[2, -9], [-6, 2], [-1, 2], [-2, 9], [6, -2], [1, -2]],
+    // The well-known heart curve
+    life: Array.from({ length: 40 }, (_, i) => {
+      const t = (i / 40) * TAU;
+      const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      return [16 * Math.sin(t) ** 3 * 0.58, -y * 0.58 - 1];
+    }),
   };
 
-  function paintBossShot(c) {
-    neon(c, "#ff1744", 10);
-    c.fillStyle = "#ff1744";
-    circle(c, 0, 0, 7);
+  /** A round plasma bolt, or a long laser bolt for the spread. */
+  function paintBossShot(c, kind) {
+    const color = kind === "aimed" ? "#ff1744" : "#ff2fb0";
+    const stretch = kind === "aimed" ? 1 : 2.1;
+    neon(c, color, 10);
+    c.fillStyle = color;
+    c.beginPath();
+    c.ellipse(0, 0, 7, 7 * stretch, 0, 0, TAU);
     c.fill();
     c.fill(); // twice for a stronger glow
     c.shadowBlur = 0;
     c.fillStyle = "#ffffff";
-    circle(c, 0, 0, 3.2);
+    c.beginPath();
+    c.ellipse(0, 0, 3.2, 3.2 * stretch, 0, 0, TAU);
     c.fill();
+  }
+
+  /** Soft round light, for things that glow on top of other artwork. */
+  const glowSprite = (color) => getSprite(`glow${color}`, 40, 40, (c) => {
+    c.fillStyle = radial(c, 0, 0, 40, [[0, color + "cc"], [0.35, color + "4d"], [1, color + "00"]]);
+    c.fillRect(-40, -40, 80, 80);
+  });
+
+  function drawGlow(ctx, x, y, radius, color, alpha) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha *= alpha;
+    ctx.drawImage(glowSprite(color), x - radius, y - radius, radius * 2, radius * 2);
+    ctx.restore();
+  }
+
+  /** Rings closing in on a cannon while its core grows brighter. */
+  function drawCannonCharge(ctx, x, y, level, color) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = color;
+    for (const start of [0, 0.5]) {
+      const progress = (level * 2 + start) % 1;
+      ctx.globalAlpha = progress;
+      ctx.lineWidth = 1 + progress * 1.5;
+      circle(ctx, x, y, 28 - progress * 21);
+      ctx.stroke();
+    }
+    ctx.restore();
+    drawGlow(ctx, x, y, 12 + level * 22, color, 0.4 + level * 0.6);
+    drawGlow(ctx, x, y, 4 + level * 9, "#ffffff", level);
   }
 
   // Right half of the hull in units of the boss radius. The hitbox fits inside.
@@ -1166,13 +1234,18 @@
   /** One function per entity: art.coin(ctx, coin) and so on. */
   const art = {
     player(ctx, ship) {
-      const { bank, boost, shield, time } = ship;
+      const { bank, boost, shield, time, weaponTier, muzzleFlash } = ship;
       const flame = boost > 0 ? "#4dff88" : "#6db8ff";
       const length = (boost > 0 ? 1.5 : 0.95) + Math.sin(time * 40) * 0.15 - (ship.vy / ship.speed) * 0.3;
 
       ctx.save();
       ctx.translate(ship.x, ship.y);
       if (ship.blinkedOut) ctx.globalAlpha = 0.35;
+
+      if (weaponTier === 3) {
+        // Overdrive: the whole ship runs hot
+        drawGlow(ctx, 0, 0, 50 + Math.sin(time * 9) * 4, "#ff9d2e", 0.85);
+      }
 
       ctx.save();
       ctx.rotate(bank);
@@ -1186,6 +1259,10 @@
         ctx.restore();
       }
       drawSprite(ctx, "ship", 34, 36, paintShip);
+      if (muzzleFlash > 0) {
+        const color = weaponTier === 3 ? "#ffc27a" : "#8ce6ff";
+        drawGlow(ctx, 0, -23, 9 + weaponTier * 4, color, muzzleFlash * 0.9);
+      }
       ctx.restore();
 
       // Shield: pulses, and flickers during its last second
@@ -1322,7 +1399,9 @@
         ctx.restore();
         drawSprite(ctx, "pod", 42, 30, (c) => paintWeaponPod(c, color));
       } else {
-        drawSprite(ctx, `powerup-${type}`, 34, 34, (c) => paintPowerUp(c, color, POWER_UP_ICONS[type]));
+        const iconColor = type === "life" ? "#ff4d5e" : "#ffffff"; // like the hearts in the HUD
+        drawSprite(ctx, `powerup-${type}`, 34, 34, (c) =>
+          paintPowerUp(c, color, POWER_UP_ICONS[type], iconColor));
       }
       ctx.restore();
     },
@@ -1356,13 +1435,19 @@
         ctx.fillStyle = i < collected ? "#ffd23f" : "#5a2560";
         ctx.fillRect(-width / 2 + i * cell + 0.5, r * 0.13 + 2, cell - 1, r * 0.11 - 4);
       }
+
+      if (boss.chargeLevel > 0) {
+        const color = boss.attack === "aimed" ? "#ff4d5e" : "#ff5cc8";
+        drawCannonCharge(ctx, boss.cannon * r * 0.5, r * 0.5, boss.chargeLevel, color);
+      }
       ctx.restore();
     },
 
     bossShot(ctx, shot) {
       ctx.save();
       ctx.translate(shot.x, shot.y);
-      drawSprite(ctx, "boss-shot", 24, 24, paintBossShot);
+      ctx.rotate(-shot.angle);
+      drawSprite(ctx, `boss-shot-${shot.kind}`, 24, 32, (c) => paintBossShot(c, shot.kind));
       ctx.restore();
     },
   };

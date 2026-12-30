@@ -58,10 +58,13 @@
         <p class="tagline">5-Level Neon Space Arcade</p>
         <p class="best">High score <b class="high-score">0</b></p>
         <button id="start-btn" class="btn btn-start" type="button">Start Game</button>
+        <div class="fire-setting">
+          <button class="auto-fire" type="button" role="switch">Auto-Fire: <b></b></button>
+          <p class="fire-hint"></p>
+        </div>
         <ul class="controls">
           <li><kbd>WASD</kbd> <kbd>Arrows</kbd> Move</li>
-          <li><kbd>Space</kbd> Fire</li>
-          <li><kbd>Touch</kbd> Drag, auto-fire</li>
+          <li><kbd>Mouse</kbd> <kbd>Touch</kbd> Drag to Move</li>
           <li><kbd>P</kbd> Pause</li>
           <li><kbd>M</kbd> Mute</li>
         </ul>
@@ -76,6 +79,10 @@
           <div><dt>Score</dt><dd class="run-score">0</dd></div>
           <div><dt>High score</dt><dd class="high-score">0</dd></div>
         </dl>
+        <div class="fire-setting">
+          <button class="auto-fire" type="button" role="switch">Auto-Fire: <b></b></button>
+          <p class="fire-hint"></p>
+        </div>
         <button id="resume-btn" class="btn" type="button">Resume</button>
         <button id="pause-restart-btn" class="btn btn-quiet" type="button">Restart Game</button>
         <button id="quit-btn" class="btn btn-quiet" type="button">Quit to Menu</button>
