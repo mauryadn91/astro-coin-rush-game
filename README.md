@@ -14,6 +14,8 @@ Collect enough coins before the time runs out to clear each of the 5 levels. You
 | 4. Laser Zone | 18 coins in 40s | Up to 7 rocks, lasers, green speed boost |
 | 5. Mothership Boss | 20 coins in 50s | Fewer but faster rocks from both sides, and a boss that shoots back and that only coins can damage |
 
+Rock counts are for a portrait phone and the basic gun. Bigger screens and upgraded guns bring more.
+
 Shoot rocks for extra points: +10 for a small or medium one, +25 for a large one or a drone. Bigger rocks need more shots. An orange **2X** pod upgrades your gun to a twin shot that fires 20% faster, and a second one to a triple spread that fires 44% faster. The upgrade lasts 12 seconds or until you are hit. Meanwhile more rocks come at you: 25% more often with the twin shot and 50% more often with the triple.
 
 Levels 4 and 5 each drop one heart, but only after you have lost a life. Catch it to get that life back.
@@ -61,6 +63,7 @@ Open `index.html` in a modern browser.
 | `js/levels.js` | Level data only: change difficulty here |
 | `js/entities.js` | Player, Bullet, Coin, PowerUp, Asteroid, Drone, Laser, Boss, BossShot |
 | `js/main.js` | Game loop, state manager, input, rules |
+| `.github/workflows/deploy.yml` | Publishes the game to GitHub Pages |
 
 - **Scripts:** classic `<script>` files share one global, `AstroRush`, so the game also runs straight from disk. Their order in `index.html` matters.
 - **States:** menu, playing, paused, level complete, game over and win. A table in `main.js` lists the allowed moves between them.
@@ -75,5 +78,5 @@ Open `index.html` in a modern browser.
 ## Deploy to GitHub Pages
 
 1. Push these files to a GitHub repository, with `index.html` at the top level.
-2. In the repository, open **Settings > Pages** and choose **Deploy from a branch**.
-3. Select your branch and the `/ (root)` folder, then save.
+2. In the repository, open **Settings > Pages** and set **Source** to **GitHub Actions**.
+3. Push to `main`. The workflow in `.github/workflows/deploy.yml` publishes the site after every push, and its **Run workflow** button in the Actions tab does the same by hand.
