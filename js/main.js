@@ -11,7 +11,14 @@
   const MAX_DT = 0.05;
 
   const RARE_DROP_CHANCE = 0.12; // weapon pod from a destroyed large rock
-  const WEAPON_NAMES = ["", "Twin shot!", "Triple shot!"]; // by tier, from 1
+  // By weapon tier, starting at 1
+  const WEAPON_NAMES = ["", "Twin shot!", "Triple shot!"];
+  const ROCK_RATES = [1, 1.25, 1.5]; // a better gun has to face more rocks
+
+  // Coins and pods appear at most this far to either side of the ship, so a
+  // wide screen does not need more time than a phone.
+  const REACH = 330;
+  const PHONE_AREA = 450 * 800; // the world size the levels were balanced for
 
   /* ---------- State manager ---------- */
 
@@ -61,7 +68,7 @@
     }
   }
 
-  /* ---------- Input: keyboard plus mouse/touch drag ---------- */
+  /* ---------- Input: keyboard, mouse and touch ---------- */
 
   const KEY_AXES = {
     ArrowLeft: [-1, 0], KeyA: [-1, 0],
@@ -89,17 +96,26 @@
       });
       window.addEventListener("keyup", (event) => this.held.delete(event.code));
 
-      canvas.addEventListener("pointerdown", (event) => {
+      const press = (event) => {
         if (this.pointerId !== null || event.button !== 0) return;
         this.pointerId = event.pointerId;
         lastX = event.clientX;
         lastY = event.clientY;
         canvas.setPointerCapture(event.pointerId);
-      });
+      };
+      canvas.addEventListener("pointerdown", press);
       // A long press or right-click must not open a menu in the middle of a run.
       canvas.addEventListener("contextmenu", (event) => event.preventDefault());
       canvas.addEventListener("pointermove", (event) => {
+        // With the right button also down, the browser reports presses and
+        // releases of the left one as moves.
+        const leftDown = (event.buttons & 1) === 1;
+        if (leftDown) press(event);
         if (event.pointerId !== this.pointerId) return;
+        if (!leftDown) {
+          this.pointerId = null;
+          return;
+        }
         onDrag(event.clientX - lastX, event.clientY - lastY);
         lastX = event.clientX;
         lastY = event.clientY;
@@ -112,7 +128,7 @@
       canvas.addEventListener("lostpointercapture", release);
     }
 
-    /** Key directions from -1 to 1. Dragging fires by itself. */
+    /** Key directions from -1 to 1, and whether the player is holding fire. */
     read() {
       const pressed = (axis, sign) =>
         [...this.held].some((code) => KEY_AXES[code]?.[axis] === sign) ? 1 : 0;
@@ -165,6 +181,9 @@
       }
     },
   };
+
+  const isTouchDevice = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+  const MANUAL_FIRE_HINT = isTouchDevice ? "Touch and Drag" : "Spacebar or Mouse Click";
 
   const HEART_SVG =
     '<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15.5 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7.5-10 13z"/></svg>';
@@ -222,6 +241,8 @@
 
       this.showScores();
       this.setMuted(storage.get("muted") === "true");
+      const savedAutoFire = storage.get("autoFire");
+      this.setAutoFire(savedAutoFire === null ? isTouchDevice : savedAutoFire === "true");
       this.bindUi(canvas);
     }
 
@@ -255,6 +276,14 @@
           action();
         });
       }
+      for (const toggle of document.querySelectorAll(".auto-fire")) {
+        toggle.addEventListener("click", (event) => {
+          this.setAutoFire(!this.autoFire);
+          storage.set("autoFire", this.autoFire);
+          // After a mouse click, Space should start or resume, not toggle again.
+          if (event.detail > 0) this.screens[this.state.current].button.focus();
+        });
+      }
       byId("quit-btn").addEventListener("click", () => this.state.go(State.MENU));
       byId("pause-restart-btn").addEventListener("click", () => {
         this.state.go(State.MENU); // ends this run properly, then starts another
@@ -272,7 +301,14 @@
         if (document.hidden) pause();
       });
 
-      new ResizeObserver(() => this.resize()).observe(canvas);
+      // Only noted here and handled once in the next frame. The observer also
+      // catches phones that report a rotation before the new size is ready.
+      const noteResize = () => {
+        this.needsResize = true;
+      };
+      window.addEventListener("resize", noteResize);
+      window.addEventListener("orientationchange", noteResize);
+      new ResizeObserver(noteResize).observe(canvas);
       // Late web fonts or a long level name can change the height of the HUD.
       new ResizeObserver(() => this.measureHud()).observe(this.ui.hud);
     }
@@ -295,6 +331,7 @@
       } else {
         this.screens[next].button.focus();
       }
+      AR.audio.setAmbience(next === State.PLAYING);
       if (paused) AR.audio.stop();
       if (next === State.MENU) this.clearLevel();
     }
@@ -323,6 +360,7 @@
       this.bullets = [];
       this.hazards = []; // everything that hurts the ship
       this.timers = []; // repeating level events, run on game time
+      this.rockRate = 1; // follows ROCK_RATES smoothly
       this.particles.clear();
       this.effects.reset();
     }
@@ -344,10 +382,10 @@
       this.showLives();
       this.measureHud();
 
-      const { asteroids, drones, lasers, boss, powerUps } = level;
+      const { asteroids, drones, lasers, boss, powerUps, lifePod } = level;
       if (boss) this.spawnBoss(boss);
       this.spawnAsteroids(asteroids);
-      this.every(asteroids.every, () => this.spawnAsteroids(asteroids));
+      this.every(asteroids.every, () => this.spawnAsteroids(asteroids), () => this.rockRate * this.crowd);
       if (drones) {
         this.spawnDrones(drones);
         this.every(drones.returnAfter, () => this.spawnDrones(drones));
@@ -356,6 +394,8 @@
       for (const powerUp of powerUps) {
         this.every(powerUp.every, () => this.dropPowerUp(powerUp));
       }
+      this.lifePodDropped = false;
+      if (lifePod) this.every(lifePod.every, () => this.dropLifePod());
       this.fillCoins();
     }
 
@@ -387,10 +427,13 @@
       this.state.go(State.GAME_OVER);
     }
 
-    /** Repeat an action every few seconds: a number, or a [min, max] range. */
-    every(interval, action) {
+    /**
+     * Repeat an action every few seconds: a number, or a [min, max] range.
+     * rate() can speed the timer up; 2 means twice as often.
+     */
+    every(interval, action, rate = () => 1) {
       const wait = () => (Array.isArray(interval) ? randomIn(interval) : interval);
-      this.timers.push({ left: wait(), wait, action });
+      this.timers.push({ left: wait(), wait, action, rate });
     }
 
     /* ----- HUD and layout ----- */
@@ -420,6 +463,18 @@
       AR.audio.setMuted(muted);
       this.ui.mute.classList.toggle("on", muted);
       this.ui.mute.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+    }
+
+    /** The start screen and the pause menu each have a switch and a hint. */
+    setAutoFire(on) {
+      this.autoFire = on;
+      for (const toggle of document.querySelectorAll(".auto-fire")) {
+        toggle.setAttribute("aria-checked", on);
+        setText(toggle.querySelector("b"), on ? "ON" : "OFF");
+      }
+      for (const hint of document.querySelectorAll(".fire-hint")) {
+        setText(hint, `Fire: ${on ? "Auto-Fire Active" : MANUAL_FIRE_HINT}`);
+      }
     }
 
     updateHud() {
@@ -460,23 +515,53 @@
       return this.renderer.top + radius * 0.7;
     }
 
-    /** Highest spot for a coin: below the HUD, and below the boss if any. */
+    /** Highest spot for a coin: below the HUD, and far enough below the boss
+     *  to leave time to dodge its shots. */
     coinTop() {
-      if (this.boss) return this.boss.homeY + this.boss.radius * 0.5 + 45;
+      if (this.boss) return this.boss.homeY + this.boss.radius * 0.5 + 150;
       return this.renderer.top + 25;
     }
 
+    /** Everything keeps its relative place when the window or phone turns. */
     resize() {
-      const oldHeight = this.renderer.height;
+      this.needsResize = false;
+      const { width: oldWidth, height: oldHeight } = this.renderer;
       this.renderer.resize();
       AR.vfx.paintRocksAhead();
       this.measureHud();
-      // Keep coins reachable when the world changes height (phone rotation).
-      const ratio = this.renderer.height / oldHeight;
-      for (const coin of this.coins) {
-        coin.y = clamp(coin.y * ratio, this.coinTop(), this.renderer.height - 30);
+      if (!this.player) return;
+
+      const { width, height } = this.renderer;
+      const ratioX = width / oldWidth;
+      const ratioY = height / oldHeight;
+      const { player, coins, powerUps, bullets, hazards } = this;
+      for (const entity of [player, ...coins, ...powerUps, ...bullets, ...hazards]) {
+        entity.x *= ratioX;
+        entity.y *= ratioY;
       }
-      this.draw(); // resizing clears the canvas, so repaint before the next frame
+      for (const coin of coins) {
+        coin.x = clamp(coin.x, 30, width - 30);
+        coin.y = clamp(coin.y, this.coinTop(), height - 30);
+      }
+      player.keepInside(this.renderer);
+      player.following = false; // the old drag target means nothing now
+      // Turning a phone squeezes rocks toward the ship, so allow a moment.
+      if (Math.abs(ratioX - 1) > 0.2) player.invincible = Math.max(player.invincible, 1);
+    }
+
+    /** How many times more rocks this screen needs than a portrait phone. */
+    get crowd() {
+      const { width, height } = this.renderer;
+      return clamp((width * height) / PHONE_AREA, 1, 2.5);
+    }
+
+    /** Random x within reach of the ship, `margin` away from the edges. */
+    columnNearShip(margin) {
+      const { x } = this.player;
+      return randomIn([
+        Math.max(margin, x - REACH),
+        Math.min(this.renderer.width - margin, x + REACH),
+      ]);
     }
 
     /* ----- Spawning ----- */
@@ -484,17 +569,19 @@
     /** One group of rocks, sharing a direction so the gaps between them stay open. */
     spawnAsteroids({ most, group, radius, speed, sides }) {
       const onScreen = this.hazards.filter((hazard) => hazard instanceof Asteroid).length;
-      const count = Math.min(Math.round(randomIn(group)), most - onScreen);
+      const room = Math.max(0, Math.round(most * this.rockRate * this.crowd) - onScreen);
+      const count = Math.min(Math.round(randomIn(group)), room);
       const pace = randomIn(speed);
       if (Math.random() < sides) this.spawnFromSide(count, radius, pace);
       else this.spawnFromTop(count, radius, pace);
     }
 
-    /** Four lanes and at most three rocks, so there is always a way through. */
+    /** At least four lanes and at most three rocks, so there is always a way through. */
     spawnFromTop(count, radius, pace) {
       const { width, top } = this.renderer;
       const nearHud = this.player.y < top + 200;
-      const lanes = shuffle([0.125, 0.375, 0.625, 0.875].map((at) => at * width))
+      const laneCount = Math.floor(width / 112);
+      const lanes = shuffle(Array.from({ length: laneCount }, (_, i) => ((i + 0.5) / laneCount) * width))
         .filter((x) => !nearHud || Math.abs(x - this.player.x) > 120);
       const vx = randomIn([-0.3, 0.3]) * pace;
 
@@ -543,18 +630,25 @@
       AR.audio.play("laserWarning");
     }
 
-    spawnBoss({ radius, speed, fireEvery, shotSpeed }) {
+    spawnBoss({ radius, speed, fireEvery, charge, spread }) {
       this.boss = new Boss(this.renderer.width / 2, -radius, {
         radius,
         speed,
+        charge,
+        spread,
         homeY: this.bossHomeY(radius),
         hp: this.level.coins.goal, // each coin takes one point
       });
       this.hazards.push(this.boss);
       this.every(fireEvery, () => {
-        this.hazards.push(this.boss.shoot(shotSpeed));
-        AR.audio.play("bossShot");
+        this.boss.startCharge();
+        AR.audio.play("bossCharge", charge);
       });
+    }
+
+    fireBoss() {
+      this.hazards.push(...this.boss.shoot(this.player, this.level.boss.shotSpeed));
+      AR.audio.play("bossShot", this.boss.attack);
     }
 
     destroyBoss() {
@@ -565,8 +659,15 @@
     }
 
     /** Falls from the top unless a position is given. */
-    dropPowerUp(powerUp, x = randomIn([40, this.renderer.width - 40]), y = -20) {
+    dropPowerUp(powerUp, x = this.columnNearShip(40), y = -20) {
       this.powerUps.push(new PowerUp(x, y, powerUp));
+    }
+
+    /** Once per level, and only when there is a lost life to give back. */
+    dropLifePod() {
+      if (this.lifePodDropped || this.player.lives === MAX_LIVES) return;
+      this.lifePodDropped = true;
+      this.dropPowerUp({ type: "life" });
     }
 
     /** Keep coins on screen, but never more than the level still needs. */
@@ -577,12 +678,11 @@
 
     /** Random spot in reach, clear of the ship, other coins and every hazard. */
     spawnCoin() {
-      const { width, height } = this.renderer;
       const margin = 30;
       let best = null;
       for (let attempt = 0; attempt < 30; attempt++) {
-        const x = randomIn([margin, width - margin]);
-        const y = randomIn([this.coinTop(), height - margin]);
+        const x = this.columnNearShip(margin);
+        const y = randomIn([this.coinTop(), this.renderer.height - margin]);
         // Space to spare around the spot; 0 or more means it is good.
         const room = Math.min(
           this.player.distanceTo(x, y) - 85,
@@ -618,16 +718,19 @@
         weapon: WEAPON_NAMES[this.player.weaponTier - 1],
         shield: "Shield!",
         speed: "Speed boost!",
+        life: "+1 life",
       }[powerUp.type];
       this.particles.text(powerUp.x, powerUp.y - 24, label, powerUp.color);
-      AR.audio.play("powerUp");
+      if (powerUp.type === "life") this.showLives();
+      if (powerUp.type === "weapon") AR.audio.play("weaponUp", this.player.weaponTier);
+      else AR.audio.play("powerUp");
     }
 
     fire() {
       const shots = this.player.fire();
       if (!shots.length) return;
       this.bullets.push(...shots);
-      AR.audio.play("shoot");
+      AR.audio.play("shoot", this.player.weaponTier);
     }
 
     moveBullets(dt) {
@@ -648,15 +751,10 @@
     }
 
     shootTarget(target, bullet) {
-      if (target === this.boss) {
-        this.particles.burst(bullet.x, bullet.y, "#7fdcff", 3, { speed: 120 });
-        return;
-      }
+      this.particles.impact(bullet.x, bullet.y, target === this.boss ? "#7fdcff" : "#ffb066");
+      if (target === this.boss) return; // armoured
       target.hp -= 1;
-      if (target.hp > 0) {
-        this.particles.burst(bullet.x, bullet.y, "#ff9a4a", 5, { speed: 140 });
-        return;
-      }
+      if (target.hp > 0) return;
       target.dead = true;
       this.score += target.value;
       this.breakApart(target);
@@ -670,10 +768,10 @@
     breakApart(hazard) {
       if (hazard instanceof Asteroid) {
         this.particles.shatter(hazard);
-        AR.audio.play("rockBreak");
+        AR.audio.play("rockBreak", hazard.radius);
       } else if (hazard instanceof Drone) {
         this.particles.burst(hazard.x, hazard.y, "#c86bff", 22);
-        AR.audio.play("rockBreak");
+        AR.audio.play("droneBreak");
       }
     }
 
@@ -712,7 +810,7 @@
       const input = this.input.read();
       player.update(dt, world, input);
       player.leaveTrail(this.particles, dt);
-      if (input.firing) this.fire();
+      if (this.autoFire || input.firing) this.fire();
 
       for (const coin of this.coins) {
         coin.update(dt);
@@ -731,8 +829,11 @@
       }
       this.powerUps = this.powerUps.filter(alive);
 
+      const rockRate = ROCK_RATES[player.weaponTier - 1];
+      this.rockRate += (rockRate - this.rockRate) * (1 - Math.exp(-2 * dt));
+
       for (const timer of this.timers) {
-        timer.left -= dt;
+        timer.left -= dt * timer.rate();
         if (timer.left <= 0) {
           timer.left += timer.wait();
           timer.action();
@@ -754,6 +855,7 @@
         }
       }
       this.hazards = this.hazards.filter(alive);
+      if (this.boss && this.boss.readyToFire) this.fireBoss();
       if (struck) this.hitPlayer();
       if (!this.state.is(State.PLAYING)) return;
 
@@ -787,7 +889,7 @@
         const dt = Math.min((now - this.lastTime) / 1000, MAX_DT);
         this.lastTime = now;
         // The pixel ratio changes when the window moves to another monitor.
-        if (window.devicePixelRatio !== this.renderer.dpr) this.resize();
+        if (this.needsResize || window.devicePixelRatio !== this.renderer.dpr) this.resize();
         if (dt > 0) this.update(dt);
         this.draw();
         requestAnimationFrame(frame);

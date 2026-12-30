@@ -54,13 +54,13 @@
   // Following a finger may go faster than the keys, but not unlimited: a fast
   // swipe would jump over coins and rocks between two frames.
   const DRAG_FACTOR = 2;
-  const FIRE_EVERY = 0.18;
 
-  // [sideways offset, sideways speed] of each bullet, by weapon tier.
+  // By tier: seconds between shots, and the [offset, speed] sideways of each
+  // bullet. Tier 2 fires 20% faster than tier 1, and tier 3 fires 44% faster.
   const WEAPONS = [
-    [[0, 0]],
-    [[-9, 0], [9, 0]],
-    [[-9, -110], [0, 0], [9, 110]],
+    { every: 0.18, bullets: [[0, 0]] },
+    { every: 0.15, bullets: [[-9, 0], [9, 0]] },
+    { every: 0.125, bullets: [[-9, -110], [0, 0], [9, 110]] },
   ];
 
   class Player extends Entity {
@@ -89,6 +89,11 @@
       return (this.vx / this.speed) * 0.3;
     }
 
+    /** 1 right after a shot, down to 0 halfway to the next one. */
+    get muzzleFlash() {
+      return Math.max(0, (this.reload / WEAPONS[this.weaponTier - 1].every) * 2 - 1);
+    }
+
     get blinkedOut() {
       return Math.floor(this.invincible * 10) % 2 === 1;
     }
@@ -106,6 +111,7 @@
     applyPowerUp({ type, duration }) {
       if (type === "shield") this.shield = duration;
       if (type === "speed") this.boost = duration;
+      if (type === "life") this.lives = Math.min(this.lives + 1, MAX_LIVES);
       if (type === "weapon") {
         this.weaponTier = Math.min(this.weaponTier + 1, WEAPONS.length);
         this.weaponTime = duration;
@@ -115,9 +121,9 @@
     /** New bullets, or none while the gun is reloading. */
     fire() {
       if (this.reload > 0) return [];
-      this.reload = FIRE_EVERY;
-      return WEAPONS[this.weaponTier - 1].map(([offset, vx]) =>
-        new Bullet(this.x + offset, this.y - 20, vx));
+      const { every, bullets } = WEAPONS[this.weaponTier - 1];
+      this.reload += every;
+      return bullets.map(([offset, vx]) => new Bullet(this.x + offset, this.y - 20, vx));
     }
 
     /** Lose a life and the weapon upgrade. Returns false if protected. */
@@ -142,12 +148,25 @@
       this.targetY = clamp(this.targetY, world.top + this.radius, world.height - this.radius);
     }
 
+    /** Stops at the edges of the screen, below the HUD. */
+    keepInside(world) {
+      const x = clamp(this.x, this.radius, world.width - this.radius);
+      const y = clamp(this.y, world.top + this.radius, world.height - this.radius);
+      if (x !== this.x) this.vx = 0;
+      if (y !== this.y) this.vy = 0;
+      this.x = x;
+      this.y = y;
+    }
+
     /** input.x and input.y are key directions from -1 to 1. */
     update(dt, world, input) {
       this.time += dt;
-      for (const timer of ["invincible", "shield", "boost", "weaponTime", "reload"]) {
+      for (const timer of ["invincible", "shield", "boost", "weaponTime"]) {
         this[timer] = Math.max(0, this[timer] - dt);
       }
+      // May end up to one frame below zero. That part counts toward the next
+      // shot, so the fire rate is exact at any frame rate.
+      this.reload = Math.max(-dt, this.reload - dt);
       if (this.weaponTime === 0) this.weaponTier = 1;
       if (input.x || input.y) this.following = false;
 
@@ -155,16 +174,10 @@
       if (this.following) this.followTarget(dt, world, speed * DRAG_FACTOR);
       else this.steer(dt, input, speed);
 
-      const x = clamp(this.x, this.radius, world.width - this.radius);
-      const y = clamp(this.y, world.top + this.radius, world.height - this.radius);
-      if (x !== this.x) this.vx = 0;
-      if (y !== this.y) this.vy = 0;
-      this.x = x;
-      this.y = y;
-
+      this.keepInside(world);
       if (!this.following) {
-        this.targetX = x;
-        this.targetY = y;
+        this.targetX = this.x;
+        this.targetY = this.y;
       }
     }
 
@@ -249,7 +262,7 @@
     }
   }
 
-  const POWER_UP_COLORS = { weapon: "#ff9d2e", shield: "#4d8dff", speed: "#4dff88" };
+  const POWER_UP_COLORS = { weapon: "#ff9d2e", shield: "#4d8dff", speed: "#4dff88", life: "#ff8fa8" };
 
   class PowerUp extends Entity {
     constructor(x, y, { type, duration }) {
@@ -305,20 +318,21 @@
       if (gone || this.y > world.height + r) this.dead = true;
     }
 
-    /** Faint dust, plus embers once the rock has cracked. */
+    /** Faint dust, or smoke and embers once the rock has cracked. */
     leaveTrail(particles, dt) {
       const cracked = this.hp < this.toughness;
-      particles.stream(dt, cracked ? 22 : 6, () => {
-        const ember = cracked && Math.random() < 0.7;
+      particles.stream(dt, cracked ? 24 : 6, () => {
+        const ember = cracked && Math.random() < 0.55;
+        const smoke = cracked ? 5 : 0; // thicker than plain dust
         return {
           kind: ember ? "spark" : "dust",
           x: this.x + (Math.random() - 0.5) * this.radius * 1.2,
           y: this.y + (Math.random() - 0.5) * this.radius * 1.2,
           vx: -this.vx * 0.2,
           vy: -this.vy * 0.2,
-          color: ember ? "#ff9a4a" : "#b08e6c",
-          size: ember ? 1.4 + Math.random() : 6 + Math.random() * 5,
-          life: 0.5 + Math.random() * 0.4,
+          color: ember ? "#ff9a4a" : cracked ? "#8a8079" : "#b08e6c",
+          size: ember ? 1.4 + Math.random() : 6 + smoke + Math.random() * 5,
+          life: 0.5 + smoke * 0.06 + Math.random() * 0.4,
         };
       });
     }
@@ -405,18 +419,31 @@
     }
   }
 
+  const MAX_AIM = 1.3; // the cannons cannot turn further, in radians from straight down
+
   /** Flies in from above, then sweeps side to side. Only coins hurt it. */
   class Boss extends Entity {
-    constructor(x, y, { radius, speed, homeY, hp }) {
+    constructor(x, y, { radius, speed, homeY, hp, charge, spread }) {
       super(x, y, radius);
       this.speed = speed;
       this.homeY = homeY;
       this.hp = hp;
       this.maxHp = hp;
       this.stopsBullets = true;
-      this.turret = 1;
       this.direction = 1;
       this.time = 0;
+
+      this.attack = "spread"; // the last one; "aimed" comes next
+      this.cannon = 1; // -1 left, 1 right
+      this.spread = spread; // angle between two bolts of a volley, in radians
+      this.chargeTime = charge;
+      this.chargeLeft = 0;
+      this.readyToFire = false;
+    }
+
+    /** 0 when idle, then up to 1 as the glowing cannon is about to fire. */
+    get chargeLevel() {
+      return this.chargeLeft > 0 ? 1 - this.chargeLeft / this.chargeTime : 0;
     }
 
     hitCircles() {
@@ -428,18 +455,34 @@
       ];
     }
 
-    /** Fires from the left and right turrets in turn. */
-    shoot(speed) {
-      this.turret = -this.turret;
-      const x = this.x + this.turret * this.radius * 0.5;
-      return new BossShot(x, this.y + this.radius * 0.5, speed);
+    /** Attacks alternate, and each cannon does one of both before the other. */
+    startCharge() {
+      this.attack = this.attack === "aimed" ? "spread" : "aimed";
+      if (this.attack === "aimed") this.cannon = -this.cannon;
+      this.chargeLeft = this.chargeTime;
+    }
+
+    /** One bolt at the ship, or three spread out below the cannon. */
+    shoot(target, speed) {
+      this.readyToFire = false;
+      const x = this.x + this.cannon * this.radius * 0.5;
+      const y = this.y + this.radius * 0.5;
+      const aim = clamp(Math.atan2(target.x - x, target.y - y), -MAX_AIM, MAX_AIM);
+      const angles = this.attack === "aimed" ? [aim] : [-this.spread, 0, this.spread];
+      return angles.map((angle) => new BossShot(x, y, { angle, speed, kind: this.attack }));
     }
 
     update(dt, world) {
       this.time += dt;
+      if (this.chargeLeft > 0) {
+        this.chargeLeft = Math.max(0, this.chargeLeft - dt);
+        this.readyToFire = this.chargeLeft === 0;
+      }
       const entry = 200 * dt;
       this.y += clamp(this.homeY - this.y, -entry, entry);
-      this.x += this.speed * this.direction * dt;
+      // Quicker on a wide screen, or it would take forever to cross.
+      const pace = this.speed * Math.min(world.width / 450, 2);
+      this.x += pace * this.direction * dt;
       if (this.x < this.radius) this.direction = 1;
       if (this.x > world.width - this.radius) this.direction = -1;
     }
@@ -450,19 +493,37 @@
   }
 
   class BossShot extends Entity {
-    constructor(x, y, speed) {
+    /** angle is in radians from straight down. */
+    constructor(x, y, { angle, speed, kind }) {
       super(x, y, 7);
-      this.speed = speed;
+      this.angle = angle;
+      this.vx = Math.sin(angle) * speed;
+      this.vy = Math.cos(angle) * speed;
+      this.kind = kind; // "aimed" or "spread"
       this.breaksOnHit = true;
     }
 
     hitCircles() {
-      return [{ x: this.x, y: this.y, r: 6 }];
+      return [{ x: this.x, y: this.y, r: 5.5 }];
     }
 
     update(dt, world) {
-      this.y += this.speed * dt;
-      if (this.y - this.radius > world.height) this.dead = true;
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      const reach = 20; // the longer spread bolts must be fully out of sight
+      if (this.x < -reach || this.x > world.width + reach || this.y > world.height + reach) {
+        this.dead = true;
+      }
+    }
+
+    leaveTrail(particles, dt) {
+      particles.stream(dt, 26, () => ({
+        x: this.x + (Math.random() - 0.5) * 6,
+        y: this.y + (Math.random() - 0.5) * 6,
+        color: this.kind === "aimed" ? "#ff4d5e" : "#ff5cc8",
+        size: 1.6 + Math.random(),
+        life: 0.25,
+      }));
     }
 
     draw(ctx) {
